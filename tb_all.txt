@@ -1,0 +1,1217 @@
+========================================
+FILE: tb/tb_ALU.v
+========================================
+`timescale 1ns / 1ps
+
+module tb_ALU();
+
+    // 1. Declare testbench signals
+    reg  [31:0] SrcAE;
+    reg  [31:0] SrcBE;
+    reg  [3:0]  ALUControlE;
+    
+    wire [31:0] ALUResultE;
+    wire        o_Zero;
+
+    // Error tracking counter
+    integer error_count = 0;
+
+    // 2. Instantiate the ALU
+    ALU uut (
+        .SrcAE(SrcAE),
+        .SrcBE(SrcBE),
+        .ALUControlE(ALUControlE),
+        .ALUResultE(ALUResultE),
+        .o_Zero(o_Zero)
+    );
+
+    // 3. Define localparams matching the ALU module for readability
+    localparam c_ALU_OP_PASS = 4'h0;
+    localparam c_ALU_OP_ADD  = 4'h1;
+    localparam c_ALU_OP_SUB  = 4'h2;
+    localparam c_ALU_OP_AND  = 4'h3;
+    localparam c_ALU_OP_OR   = 4'h4;
+    localparam c_ALU_OP_XOR  = 4'h5;
+    localparam c_ALU_OP_SLL  = 4'h6;
+    localparam c_ALU_OP_SRL  = 4'h7;
+    localparam c_ALU_OP_SRA  = 4'h8;
+    localparam c_ALU_OP_SLT  = 4'h9;
+    localparam c_ALU_OP_SLTU = 4'hA;
+    localparam c_ALU_OP_BNE  = 4'hB;
+    localparam c_ALU_OP_BLT  = 4'hC;
+    localparam c_ALU_OP_BGE  = 4'hD;
+    localparam c_ALU_OP_BLTU = 4'hE;
+    localparam c_ALU_OP_BGEU = 4'hF;
+
+    // 4. Automated Testing Task with Expected Values on the Next Row
+    task test_alu;
+        input [79:0] test_name;
+        input [3:0]  in_ctrl;
+        input [31:0] in_a;
+        input [31:0] in_b;
+        input [31:0] exp_result;
+        input        exp_zero;
+        begin
+            ALUControlE = in_ctrl;
+            SrcAE       = in_a;
+            SrcBE       = in_b;
+            #10; // Wait for combinational logic to settle
+
+            // Compare actual vs expected outputs
+            if (ALUResultE === exp_result && o_Zero === exp_zero) begin
+                $display("%-8s | [PASS]", test_name);
+            end else begin
+                $display("%-8s | [FAIL] ❌ MISMATCH DETECTED!", test_name);
+                error_count = error_count + 1;
+            end
+
+            // Display Actual on this row, Expected on the next row below
+            $display("    Actual   : Result=%h, Zero=%b", ALUResultE, o_Zero);
+            $display("    Expected : Result=%h, Zero=%b", exp_result, exp_zero);
+            $display("--------------------------------------------------------------------------------------------------------");
+        end
+    endtask
+
+    // 5. Test Sequence
+    initial begin
+        $dumpfile("build/alu_waveform.vcd");
+        $dumpvars(0, tb_ALU);
+
+        $display("========================================================================================================");
+        $display("                                   AUTOMATED ALU VERIFICATION SUITE                                     ");
+        $display("========================================================================================================");
+
+        // format: test_alu("NAME", ALUControlE, SrcAE, SrcBE, expected_result, expected_zero)
+
+        // Arithmetic & Logic Operations
+        test_alu("PASS", c_ALU_OP_PASS, 32'hFFFFFFFF, 32'hA5A5A5A5, 32'hA5A5A5A5, 1'b0);
+        test_alu("ADD",  c_ALU_OP_ADD,  32'd20,       32'd10,       32'h0000001E, 1'b0);
+        test_alu("SUB",  c_ALU_OP_SUB,  32'd20,       32'd20,       32'h00000000, 1'b1);
+        test_alu("AND",  c_ALU_OP_AND,  32'hF0F0F0F0, 32'h0F0F0F0F, 32'h00000000, 1'b1);
+        test_alu("OR",   c_ALU_OP_OR,   32'hF0F0F0F0, 32'h0F0F0F0F, 32'hFFFFFFFF, 1'b0);
+        test_alu("XOR",  c_ALU_OP_XOR,  32'hFFFFFFFF, 32'hA5A5A5A5, 32'h5A5A5A5A, 1'b0);
+        test_alu("SLL",  c_ALU_OP_SLL,  32'h00000001, 32'd4,        32'h00000010, 1'b0);
+        test_alu("SRL",  c_ALU_OP_SRL,  32'h80000000, 32'd4,        32'h08000000, 1'b0);
+        test_alu("SRA",  c_ALU_OP_SRA,  32'h80000000, 32'd4,        32'hF8000000, 1'b0);
+        test_alu("SLT",  c_ALU_OP_SLT,  32'hFFFFFFFF, 32'h00000001, 32'h00000001, 1'b0);
+        test_alu("SLTU", c_ALU_OP_SLTU, 32'hFFFFFFFF, 32'h00000001, 32'h00000000, 1'b1);
+
+        // Branch Condition Checks
+        test_alu("BNE",  c_ALU_OP_BNE,  32'd10,       32'd20,       32'h00000000, 1'b1);
+        test_alu("BLT",  c_ALU_OP_BLT,  32'hFFFFFFFF, 32'h00000001, 32'h00000000, 1'b1);
+        test_alu("BGE",  c_ALU_OP_BGE,  32'd20,       32'd10,       32'h00000000, 1'b1);
+        test_alu("BLTU", c_ALU_OP_BLTU, 32'd5,        32'd10,       32'h00000000, 1'b1);
+        test_alu("BGEU", c_ALU_OP_BGEU, 32'hFFFFFFFF, 32'd10,       32'h00000000, 1'b1);
+        test_alu("BNEF", c_ALU_OP_BNE,  32'd10,       32'd10,       32'h00000000, 1'b0); // False condition check
+
+        // Final Summary Report
+        $display("========================================================================================================");
+        if (error_count == 0) begin
+            $display(" 🎉 ALL ALU TESTS PASSED! ALU logic is fully verified.");
+        end else begin
+            $display(" ❌ SIMULATION FAILED: Total Mismatches Found = %0d", error_count);
+        end
+        $display("========================================================================================================");
+        $finish;
+    end
+
+endmodule
+========================================
+FILE: tb/tb_BITMANIP.v
+========================================
+`timescale 1ns/1ps
+
+module tb_BITMANIP ();
+    reg [31:0]  SrcAE;
+    reg [31:0]  SrcBE;
+    reg [2:0]   BIT_Control;
+    wire [31:0] BIT_Result;
+
+    integer error_count = 0;
+
+    BITMANIP uut (
+        .SrcAE(SrcAE),
+        .SrcBE(SrcBE),
+        .BIT_Control(BIT_Control),
+        .BIT_Result(BIT_Result)
+    );
+
+    task test_bit;
+        input [79:0] test_name;
+        input [2:0] in_ctrl;
+        input [31:0] in_a;
+        input [31:0] in_b;
+        input [31:0] exp_result;
+        begin
+            BIT_Control = in_ctrl;
+            SrcAE       = in_a;
+            SrcBE       = in_b;
+            #10;
+            if(BIT_Result == exp_result) begin
+                $display("%-8s | [PASS]", test_name);
+            end else begin
+                $display("%-8s | [FAIL] Mismatch detected", test_name);
+                error_count = error_count + 1;
+            end
+
+            $display("   Actual : BIT_Result = %h", BIT_Result);
+            $display(" Expected : BIT_Result = %h", exp_result);
+            $display("---------------------------------------");
+        end
+    endtask
+
+    initial begin
+        $dumpfile("build/bitmanip_waveform.vcd");
+        $dumpvars(0, tb_BITMANIP);
+        
+        test_bit("clz",     3'b000, 32'h80000000, 32'd0, 32'h00000000);
+        test_bit("clz",     3'b000, 32'h00000001, 32'd0, 32'h0000001F);
+        test_bit("clz",     3'b000, 32'h80000000, 32'd0, 32'h00000000);
+        test_bit("cpop",    3'b001, 32'h0000000F, 32'd0, 32'h00000004);
+        test_bit("rev8",    3'b010, 32'h12345678, 32'd0, 32'h78563412);
+        test_bit("rol",     3'b011, 32'h000000F0, 32'd4, 32'h00000F00);
+        test_bit("ror",     3'b100, 32'h000000FF, 32'd4, 32'hF000000F);
+        test_bit("default", 3'b111, 32'hFFFFFFFF, 32'd0, 32'h00000000);
+
+        if (error_count == 0) begin
+            $display(" 🎉 ALL BITMANIP TESTS PASSED! BITMANIP logic is fully verified.");
+        end else begin
+            $display(" ❌ SIMULATION FAILED: Total Mismatches Found = %0d", error_count);
+        end
+        
+        $finish;
+    end
+endmodule
+========================================
+FILE: tb/tb_CRC.v
+========================================
+`timescale 1ns/1ps
+
+module tb_CRC();
+    reg        CRC_En;
+    reg [1:0]  CRC_Control;
+    reg [31:0] SrcA;
+    reg [31:0] SrcB;
+    wire [31:0] CRC_Result;
+
+    integer error_count = 0;
+
+    CRC uut (
+        .CRC_En(CRC_En),
+        .CRC_Control(CRC_Control),
+        .SrcA(SrcA),
+        .SrcB(SrcB),
+        .CRC_Result(CRC_Result)
+    );
+
+    task CRCtest;
+        input [239:0] test_CRC;
+        input         in_en;
+        input [1:0]   in_ctrl;
+        input [31:0]  in_A;
+        input [31:0]  in_B;
+        input [31:0]  exp_result;
+        begin
+            CRC_En      = in_en;
+            CRC_Control = in_ctrl;
+            SrcA        = in_A;
+            SrcB        = in_B;
+            #10;
+            if (CRC_Result === exp_result) begin
+                $display("%-22s | [PASS] Result = %h", test_CRC, CRC_Result);
+            end else begin
+                $display("%-22s | [FAIL] Actual = %h | Expected = %h", test_CRC, CRC_Result, exp_result);
+                error_count = error_count + 1;
+            end
+        end
+    endtask
+
+    initial begin
+        $dumpfile("build/crc_waveform.vcd");
+        $dumpvars(0, tb_CRC);
+
+        CRCtest("CRC8 (En=1)",           1'b1, 2'b00, 32'h00000001, 32'h00000000, 32'h00000007);
+        CRCtest("CRC16 (En=1)",          1'b1, 2'b01, 32'h00000001, 32'h00000000, 32'h00008005);
+        CRCtest("CRC32 (En=1)",          1'b1, 2'b10, 32'h00000001, 32'h00000000, 32'h04C11DB7);
+        CRCtest("Default 2'b11 (En=1)",  1'b1, 2'b11, 32'h00000001, 32'h00000000, 32'h00000000);
+        CRCtest("CRC32 Isolated (En=0)", 1'b0, 2'b10, 32'hDEADBEEF, 32'h12345678, 32'h00000000);
+        CRCtest("CRC16 Isolated (En=0)", 1'b0, 2'b01, 32'hDEADBEEF, 32'h12345678, 32'h00000000);
+
+        if (error_count == 0)
+            $display("ALL CRC TESTS PASSED!");
+        else
+            $display("CRC SIMULATION FAILED: %0d mismatches", error_count);
+        $finish;
+    end
+endmodule
+========================================
+FILE: tb/tb_Control_Unit.v
+========================================
+`timescale 1ns / 1ps
+
+module tb_Control_Unit();
+
+    // 1. Declare inputs as regs
+    reg [6:0] op;
+    reg [2:0] funct3;
+    reg [6:0] funct7;
+
+    // 2. Declare outputs as wires
+    wire        RegWriteD;
+    wire [1:0]  ResultSrcD;
+    wire        MemWriteD;
+    wire [1:0]  JumpD;
+    wire        BranchD;
+    wire [1:0]  ExecSelD;
+    wire [1:0]  MultControlD;
+    wire [1:0]  CRCControlD;
+    wire [3:0]  ALUControlD;
+    wire        ALUSrcBD;
+    wire [1:0]  ALUSrcAD;
+    wire [2:0]  ImmSrcD;
+
+    // Error tracking counter
+    integer error_count = 0;
+
+    // 3. Instantiate the Device Under Test (DUT)
+    Control_Unit dut (
+        .op(op),
+        .funct3(funct3),
+        .funct7(funct7),
+        .RegWriteD(RegWriteD),
+        .ResultSrcD(ResultSrcD),
+        .MemWriteD(MemWriteD),
+        .JumpD(JumpD),
+        .BranchD(BranchD),
+        .ExecSelD(ExecSelD),
+        .MultControlD(MultControlD),
+        .CRCControlD(CRCControlD),
+        .ALUControlD(ALUControlD),
+        .ALUSrcBD(ALUSrcBD),
+        .ALUSrcAD(ALUSrcAD),
+        .ImmSrcD(ImmSrcD)
+    );
+
+    // 4. Automated Testing Task with Expected Values on the Next Row
+    task test_inst;
+        input [79:0] inst_name;
+        input [6:0]  in_op;
+        input [2:0]  in_f3;
+        input [6:0]  in_f7;
+        // Expected control values
+        input        exp_RegWriteD;
+        input [1:0]  exp_ResultSrcD;
+        input        exp_MemWriteD;
+        input [1:0]  exp_JumpD;
+        input        exp_BranchD;
+        input [1:0]  exp_ExecSelD;
+        input [1:0]  exp_MultControlD;
+        input [1:0]  exp_CRCControlD;
+        input [3:0]  exp_ALUControlD;
+        input        exp_ALUSrcBD;
+        input [1:0]  exp_ALUSrcAD;
+        input [2:0]  exp_ImmSrcD;
+        begin
+            op = in_op; funct3 = in_f3; funct7 = in_f7;
+            #10; // Wait for combinational logic to settle
+
+            // Compare actual vs expected outputs
+            if (RegWriteD    === exp_RegWriteD &&
+                ResultSrcD   === exp_ResultSrcD &&
+                MemWriteD    === exp_MemWriteD &&
+                JumpD        === exp_JumpD &&
+                BranchD      === exp_BranchD &&
+                ExecSelD     === exp_ExecSelD &&
+                MultControlD === exp_MultControlD &&
+                CRCControlD  === exp_CRCControlD &&
+                ALUControlD  === exp_ALUControlD &&
+                ALUSrcBD     === exp_ALUSrcBD &&
+                ALUSrcAD     === exp_ALUSrcAD &&
+                ImmSrcD      === exp_ImmSrcD) begin
+                
+                $display("%-8s | [PASS]", inst_name);
+            end else begin
+                $display("%-8s | [FAIL] ❌ MISMATCH DETECTED!", inst_name);
+                error_count = error_count + 1;
+            end
+
+            // Display Actual on this row, Expected on the next row below
+            $display("    Actual   : RegW=%b Res=%b MemW=%b Jump=%b Br=%b Exec=%b Mult=%b CRC=%b ALU=%b SrcB=%b SrcA=%b Imm=%b", 
+                     RegWriteD, ResultSrcD, MemWriteD, JumpD, BranchD, 
+                     ExecSelD, MultControlD, CRCControlD, ALUControlD, ALUSrcBD, ALUSrcAD, ImmSrcD);
+            $display("    Expected : RegW=%b Res=%b MemW=%b Jump=%b Br=%b Exec=%b Mult=%b CRC=%b ALU=%b SrcB=%b SrcA=%b Imm=%b", 
+                     exp_RegWriteD, exp_ResultSrcD, exp_MemWriteD, exp_JumpD, exp_BranchD, 
+                     exp_ExecSelD, exp_MultControlD, exp_CRCControlD, exp_ALUControlD, exp_ALUSrcBD, exp_ALUSrcAD, exp_ImmSrcD);
+            $display("--------------------------------------------------------------------------------------------------------");
+        end
+    endtask
+
+    // 5. Run the Test Sequence
+    initial begin
+        $display("========================================================================================================");
+        $display("                                AUTOMATED CONTROL UNIT VERIFICATION SUITE                               ");
+        $display("========================================================================================================");
+
+        // R-Type Instructions
+        test_inst("ADD",   7'b0110011, 3'b000, 7'b0000000,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b00, 2'b00, 2'b00, 4'h1, 1'b0, 2'b00, 3'b000);
+        test_inst("SUB",   7'b0110011, 3'b000, 7'b0100000,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b00, 2'b00, 2'b00, 4'h2, 1'b0, 2'b00, 3'b000);
+        test_inst("SLL",   7'b0110011, 3'b001, 7'b0000000,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b00, 2'b00, 2'b00, 4'h6, 1'b0, 2'b00, 3'b000);
+        
+        // Custom Extensions (MULT & CRC)
+        test_inst("MUL",   7'b0110011, 3'b000, 7'b0000001,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b01, 2'b00, 2'b00, 4'h0, 1'b0, 2'b00, 3'b000);
+        test_inst("MULH",  7'b0110011, 3'b001, 7'b0000001,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b01, 2'b01, 2'b00, 4'h0, 1'b0, 2'b00, 3'b000);
+        test_inst("CRCB",  7'b0110011, 3'b000, 7'b1000000,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b10, 2'b00, 2'b00, 4'h0, 1'b0, 2'b00, 3'b000);
+        test_inst("CRCW",  7'b0110011, 3'b010, 7'b1000000,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b10, 2'b00, 2'b10, 4'h0, 1'b0, 2'b00, 3'b000);
+
+        // I-Type Instructions
+        test_inst("ADDI",  7'b0010011, 3'b000, 7'b0000000,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b00, 2'b00, 2'b00, 4'h1, 1'b1, 2'b00, 3'b000);
+        test_inst("SRAI",  7'b0010011, 3'b101, 7'b0100000,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b00, 2'b00, 2'b00, 4'h8, 1'b1, 2'b00, 3'b000);
+
+        // Memory Instructions (LW / SW)
+        test_inst("LW",    7'b0000011, 3'b010, 7'b0000000,  1'b1, 2'b01, 1'b0, 2'b00, 1'b0, 2'b00, 2'b00, 2'b00, 4'h1, 1'b1, 2'b00, 3'b000); 
+        test_inst("SW",    7'b0100011, 3'b010, 7'b0000000,  1'b0, 2'b00, 1'b1, 2'b00, 1'b0, 2'b00, 2'b00, 2'b00, 4'h1, 1'b1, 2'b00, 3'b001); 
+
+        // Branch Instructions
+        test_inst("BEQ",   7'b1100011, 3'b000, 7'b0000000,  1'b0, 2'b00, 1'b0, 2'b00, 1'b1, 2'b00, 2'b00, 2'b00, 4'h2, 1'b0, 2'b00, 3'b010); 
+        test_inst("BGE",   7'b1100011, 3'b101, 7'b0000000,  1'b0, 2'b00, 1'b0, 2'b00, 1'b1, 2'b00, 2'b00, 2'b00, 4'hD, 1'b0, 2'b00, 3'b010); 
+
+        // Jump Instructions
+        test_inst("JAL",   7'b1101111, 3'b000, 7'b0000000,  1'b1, 2'b10, 1'b0, 2'b01, 1'b0, 2'b00, 2'b00, 2'b00, 4'h0, 1'b0, 2'b00, 3'b011); 
+        test_inst("JALR",  7'b1100111, 3'b000, 7'b0000000,  1'b1, 2'b10, 1'b0, 2'b10, 1'b0, 2'b00, 2'b00, 2'b00, 4'h1, 1'b1, 2'b00, 3'b000); 
+
+        // U-Type Instructions
+        test_inst("LUI",   7'b0110111, 3'b000, 7'b0000000,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b00, 2'b00, 2'b00, 4'h0, 1'b1, 2'b10, 3'b100); 
+        test_inst("AUIPC", 7'b0010111, 3'b000, 7'b0000000,  1'b1, 2'b00, 1'b0, 2'b00, 1'b0, 2'b00, 2'b00, 2'b00, 4'h1, 1'b1, 2'b01, 3'b100); 
+
+        // Final Summary Report
+        $display("========================================================================================================");
+        if (error_count == 0) begin
+            $display(" 🎉 ALL INSTRUCTIONS PASSED! Control Unit logic is fully verified.");
+        end else begin
+            $display(" ❌ SIMULATION FAILED: Total Mismatches Found = %0d", error_count);
+        end
+        $display("========================================================================================================");
+        $finish;
+    end
+
+endmodule
+========================================
+FILE: tb/tb_Hazard_Unit.v
+========================================
+`timescale 1ns / 1ps
+
+module tb_Hazard_Unit();
+
+    // 1. Declare inputs as regs
+    reg [4:0] rs1e, rs2e;
+    reg [4:0] rdm, rdw;
+    reg       regwritem, regwritew;
+    reg [4:0] rs1d, rs2d;
+    reg [4:0] rde;
+    reg [1:0] resultsrce;
+    reg [1:0] pcscrce;
+    reg       mispredict_flag; 
+
+    // 2. Declare outputs as wires
+    wire [1:0] forwardae, forwardbe;
+    wire       stallf, stalld;
+    wire       flushd, flushe;
+
+    // Error tracking counter
+    integer error_count = 0;
+
+    // 3. Instantiate the Device Under Test (DUT)
+    Hazard_Unit dut (
+        .Rs1E(rs1e),
+        .Rs2E(rs2e),
+        .RdM(rdm),
+        .RdW(rdw),
+        .RegWriteM(regwritem),
+        .RegWriteW(regwritew),
+        .Mispredict_Flag(mispredict_flag), // FIXED: Removed trailing comma and mapped to reg
+        .Rs1D(rs1d),
+        .Rs2D(rs2d),
+        .RdE(rde),
+        .ResultSrcE(resultsrce),
+        .PCSrcE(pcscrce),
+        .ForwardAE(forwardae),
+        .ForwardBE(forwardbe),
+        .StallF(stallf),
+        .StallD(stalld),
+        .FlushD(flushd),
+        .FlushE(flushe)
+    );
+
+    // 4. Automated Testing Task with Expected Values
+    task test_hazard;
+        input [127:0] test_name;
+        // Inputs
+        input [4:0] in_rs1e, in_rs2e;
+        input [4:0] in_rdm, in_rdw;
+        input       in_regwritem, in_regwritew;
+        input       in_mispredict;
+        input [4:0] in_rs1d, in_rs2d;
+        input [4:0] in_rde;
+        input [1:0] in_resultsrce;
+        input [1:0] in_pcscrce;
+        // Expected outputs
+        input [1:0] exp_forwardae, exp_forwardbe;
+        input       exp_stallf, exp_stalld;
+        input       exp_flushd, exp_flushe;
+        begin
+            // Apply inputs
+            rs1e            = in_rs1e;
+            rs2e            = in_rs2e;
+            rdm             = in_rdm;
+            rdw             = in_rdw;
+            regwritem       = in_regwritem;
+            regwritew       = in_regwritew;
+            mispredict_flag = in_mispredict; // FIXED: Mapped to declared register
+            rs1d            = in_rs1d;
+            rs2d            = in_rs2d;
+            rde             = in_rde;
+            resultsrce      = in_resultsrce;
+            pcscrce         = in_pcscrce;
+            
+            #10; // Wait for combinational logic to settle
+
+            // Compare actual vs expected outputs
+            if (forwardae  === exp_forwardae  &&
+                forwardbe  === exp_forwardbe  &&
+                stallf     === exp_stallf     &&
+                stalld     === exp_stalld     &&
+                flushd     === exp_flushd     &&
+                flushe     === exp_flushe) begin
+                
+                $display("%-25s | [PASS]", test_name);
+            end else begin
+                $display("%-25s | [FAIL] ❌ MISMATCH DETECTED!", test_name);
+                error_count = error_count + 1;
+            end
+
+            // Display Actual vs Expected rows
+            $display("    Actual   : FwdAE=%b FwdBE=%b StallF=%b StallD=%b FlushD=%b FlushE=%b", 
+                     forwardae, forwardbe, stallf, stalld, flushd, flushe);
+            $display("    Expected : FwdAE=%b FwdBE=%b StallF=%b StallD=%b FlushD=%b FlushE=%b", 
+                     exp_forwardae, exp_forwardbe, exp_stallf, exp_stalld, exp_flushd, exp_flushe);
+            $display("--------------------------------------------------------------------------------------------------------");
+        end
+    endtask
+
+    // 5. Run the Test Sequence
+    initial begin
+        $dumpfile("build/hazard_waveform.vcd");
+        $dumpvars(0,tb_Hazard_Unit);
+        $display("========================================================================================================");
+        $display("                        AUTOMATED HAZARD UNIT VERIFICATION SUITE                                ");
+        $display("========================================================================================================");
+
+        // --- SECTION 1: Default / No Hazards ---
+        // FIXED: Added 1'b0 for in_mispredict in all legacy tests to fix argument shifting
+        test_hazard("NO_HAZARD", 
+                    5'd1, 5'd2, 5'd0, 5'd0, 1'b0, 1'b0, 1'b0, // <--- in_mispredict = 0
+                    5'd3, 5'd4, 5'd0, 2'b00, 2'b00, 
+                    2'b00, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0);
+
+        // --- SECTION 2: Data Forwarding A & B Tests ---
+        test_hazard("FWD_A_MEM", 
+                    5'd5, 5'd2, 5'd5, 5'd0, 1'b1, 1'b0, 1'b0, 
+                    5'd0, 5'd0, 5'd0, 2'b00, 2'b00, 
+                    2'b10, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0);
+
+        test_hazard("FWD_A_WB", 
+                    5'd7, 5'd2, 5'd0, 5'd7, 1'b0, 1'b1, 1'b0, 
+                    5'd0, 5'd0, 5'd0, 2'b00, 2'b00, 
+                    2'b01, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0);
+
+        test_hazard("FWD_B_MEM", 
+                    5'd1, 5'd8, 5'd8, 5'd0, 1'b1, 1'b0, 1'b0, 
+                    5'd0, 5'd0, 5'd0, 2'b00, 2'b00, 
+                    2'b00, 2'b10, 1'b0, 1'b0, 1'b0, 1'b0);
+
+        test_hazard("FWD_MEM_PRIORITY", 
+                    5'd9, 5'd2, 5'd9, 5'd9, 1'b1, 1'b1, 1'b0, 
+                    5'd0, 5'd0, 5'd0, 2'b00, 2'b00, 
+                    2'b10, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0);
+
+        test_hazard("IGNORE_X0_FWD", 
+                    5'd0, 5'd2, 5'd0, 5'd0, 1'b1, 1'b1, 1'b0, 
+                    5'd0, 5'd0, 5'd0, 2'b00, 2'b00, 
+                    2'b00, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0);
+
+        // --- SECTION 3: Load-Use Stall Tests ---
+        test_hazard("LOAD_USE_STALL_Rs1", 
+                    5'd0, 5'd0, 5'd0, 5'd0, 1'b0, 1'b0, 1'b0, 
+                    5'd5, 5'd2, 5'd5, 2'b01, 2'b00, 
+                    2'b00, 2'b00, 1'b1, 1'b1, 1'b0, 1'b1);
+
+        test_hazard("LOAD_USE_STALL_Rs2", 
+                    5'd0, 5'd0, 5'd0, 5'd0, 1'b0, 1'b0, 1'b0, 
+                    5'd2, 5'd6, 5'd6, 2'b01, 2'b00, 
+                    2'b00, 2'b00, 1'b1, 1'b1, 1'b0, 1'b1);
+
+        test_hazard("NO_STALL_ALU_MATCH", 
+                    5'd0, 5'd0, 5'd0, 5'd0, 1'b0, 1'b0, 1'b0, 
+                    5'd5, 5'd2, 5'd5, 2'b00, 2'b00, 
+                    2'b00, 2'b00, 1'b0, 1'b0, 1'b0, 1'b0);
+
+        // --- SECTION 4: Control Hazard (Branch / Jump Taken) Tests ---
+        test_hazard("BRANCH_TAKEN_FLUSH", 
+                    5'd0, 5'd0, 5'd0, 5'd0, 1'b0, 1'b0, 1'b0, 
+                    5'd0, 5'd0, 5'd0, 2'b00, 2'b01, 
+                    2'b00, 2'b00, 1'b0, 1'b0, 1'b1, 1'b1);
+
+        // --- SECTION 5: RAS Misprediction Tests (NEW) ---
+        // Test: Branch Monitor detects RAS misprediction. Expected: Flush both stages.
+        test_hazard("RAS_MISPREDICT_FLUSH", 
+                    5'd0, 5'd0, 5'd0, 5'd0, 1'b0, 1'b0, 1'b1, // <--- in_mispredict = 1
+                    5'd0, 5'd0, 5'd0, 2'b00, 2'b00,           // Normal execution otherwise
+                    2'b00, 2'b00, 1'b0, 1'b0, 1'b1, 1'b1);    // EXPECT: FlushD = 1, FlushE = 1
+
+        // Test: Load-Use Stall happens simultaneously with a RAS misprediction.
+        // Expected: Control flush should override stalls (Stall=1, FlushD=1, FlushE=1).
+        test_hazard("RAS_MISPREDICT_WITH_STALL", 
+                    5'd0, 5'd0, 5'd0, 5'd0, 1'b0, 1'b0, 1'b1, // <--- in_mispredict = 1
+                    5'd5, 5'd2, 5'd5, 2'b01, 2'b00,           // Load-Use condition triggered
+                    2'b00, 2'b00, 1'b1, 1'b1, 1'b1, 1'b1);    // EXPECT: Stall and Flushes go high
+
+
+        // --- Final Summary Report ---
+        $display("========================================================================================================");
+        if (error_count == 0) begin
+            $display(" 🎉 ALL HAZARD UNIT TESTS PASSED! Forwarding, Stalls, and Flushes are fully verified.");
+        end else begin
+            $display(" ❌ SIMULATION FAILED: Total Mismatches Found = %0d", error_count);
+        end
+        $display("========================================================================================================");
+        $finish;
+    end
+
+endmodule
+========================================
+FILE: tb/tb_LSU.v
+========================================
+`timescale 1ns / 1ps
+
+module tb_LSU_all();
+
+    // Inputs to LSU
+    reg  [2:0]  funct3M;
+    reg  [1:0]  ALUResultM;
+    reg  [31:0] RD;
+    
+    // Outputs from LSU
+    wire [3:0]  BW;
+    wire [31:0] Formatted_ReadDataM;
+
+    // Error tracking counter
+    integer error_count = 0;
+
+    // Instantiate the Unit Under Test (UUT)
+    LSU uut (
+        .funct3M(funct3M),
+        .ALUResultM(ALUResultM),
+        .RD(RD),
+        .BW(BW),
+        .Formatted_ReadDataM(Formatted_ReadDataM)
+    );
+
+    // Automated Testing Task with Side-by-Side Expected vs Actual Display
+    task test_lsu;
+        input [79:0] inst_name;
+        input [2:0]  in_f3;
+        input [1:0]  in_alu;
+        input [31:0] in_rd;
+        input [3:0]  exp_bw;
+        input [31:0] exp_data;
+        begin
+            funct3M    = in_f3;
+            ALUResultM = in_alu;
+            RD         = in_rd;
+            #10; // Wait for combinational logic to settle
+
+            if (BW === exp_bw && Formatted_ReadDataM === exp_data) begin
+                $display("%-5s | [PASS] | BW [Exp:%b | Act:%b] | Data [Exp:%h | Act:%h]", 
+                         inst_name, exp_bw, BW, exp_data, Formatted_ReadDataM);
+            end else begin
+                $display("%-5s | [FAIL] | BW [Exp:%b | Act:%b] | Data [Exp:%h | Act:%h] ❌", 
+                         inst_name, exp_bw, BW, exp_data, Formatted_ReadDataM);
+                error_count = error_count + 1;
+            end
+        end
+    endtask
+
+    initial begin
+        $dumpfile("build/lsu_all_waveform.vcd");
+        $dumpvars(0, tb_LSU_all);
+
+        $display("========================================================================================================");
+        $display("                               AUTOMATED LSU VERIFICATION SUITE (WITH EXPECTED VALUES)                  ");
+        $display("========================================================================================================");
+
+        // ================================================================================================================
+        // format: test_lsu("NAME", funct3, ALUResult[1:0], RD_input, expected_BW, expected_Formatted_Data)
+        // ================================================================================================================
+
+        // -----------------------------------------
+        // PART 1: STORE INSTRUCTIONS
+        // -----------------------------------------
+        test_lsu("SB",   3'b000, 2'b10, 32'h00000000, 4'b0100, 32'h00000000);
+        test_lsu("SH",   3'b001, 2'b10, 32'h00000000, 4'b1100, 32'h00000000);
+        test_lsu("SW",   3'b010, 2'b00, 32'h00000000, 4'b1111, 32'h00000000);
+
+        // -----------------------------------------
+        // PART 2: LOAD INSTRUCTIONS
+        // -----------------------------------------
+        test_lsu("LB",   3'b000, 2'b00, 32'h0000008A, 4'b0001, 32'hFFFFFF8A);
+        test_lsu("LBU",  3'b100, 2'b00, 32'h0000008A, 4'b0001, 32'h0000008A);
+        test_lsu("LH",   3'b001, 2'b00, 32'h00008FFF, 4'b0011, 32'hFFFF8FFF);
+        test_lsu("LHU",  3'b101, 2'b00, 32'h00008FFF, 4'b0011, 32'h00008FFF);
+        test_lsu("LW",   3'b010, 2'b00, 32'hDEADBEEF, 4'b1111, 32'hDEADBEEF);
+
+        // Final Summary Report
+        $display("========================================================================================================");
+        if (error_count == 0) begin
+            $display(" 🎉 ALL LSU TESTS PASSED! Load-Store Unit logic is fully verified.");
+        end else begin
+            $display(" ❌ SIMULATION FAILED: Total Mismatches Found = %0d", error_count);
+        end
+        $display("========================================================================================================");
+        $finish;
+    end
+
+endmodule
+========================================
+FILE: tb/tb_MULT.v
+========================================
+//i use an initial block to change values over time
+//any variable that i assign values to inside an initial @ always 
+//block must be decalred as reg
+    //Verilog syntax forces you to use reg for any variable assigned inside an always block
+//input --> reg
+//output --> wire
+//testbench --> top-level container
+
+//module ABC(...);  --> hardware module
+    //contain synthesisable logic (assign, always @(*))
+//module ABC();     --> testbench
+    //contain simulation-only behavioral code (initial, #10, $display, $finish)
+
+
+//time unit & time precision
+`timescale 1ns/1ps
+
+module tb_MULT();    //no ports at all
+    reg [1:0]  MUL_Control;
+    reg [31:0] SrcA;
+    reg [31:0] SrcB; 
+    wire [31:0] MUL_Result;
+
+    integer error_count = 0;
+
+    // Instantiate MUL module (uut aka. unit under test) 
+        //for input .i_a(2'b01) is legal
+        //for output .o_z(32'h0) is illega
+    MULT uut (
+        .MUL_Control(MUL_Control),
+        .SrcA(SrcA),
+        .SrcB(SrcB),
+        .MUL_Result(MUL_Result)
+    );
+
+    task test_MULT;
+        input   [79:0]  test_name; //1 character take 8 bit --> 8 character
+        input   [1:0]   in_ctrl;
+        input   [31:0]   in_a;
+        input   [31:0]   in_b;
+        input   [31:0]  exp_result;
+        begin
+            MUL_Control = in_ctrl;
+            SrcA        = in_a;
+            SrcB        = in_b;
+            #10; // wait for combinational logic settle
+
+            if (MUL_Result === exp_result) begin
+                $display("%-10s | [PASS]", test_name); //%--> formal specifier, - --> left-justify, 8 --> min width of 8 character, s --> string
+            end else begin
+                $display("%-10s | [FAIL] Mismatch Detected!", test_name);
+                error_count = error_count +1;
+            end
+            
+            $display("       Actual : MUL_Result=%h",MUL_Result);
+            $display("     Expected : MUL_Result=%h",exp_result);
+            $display("----------------------------------------------------------");
+        end
+    endtask
+
+
+
+    initial begin
+        $dumpfile("build/mult_waveform.vcd");
+        $dumpvars(0, tb_MULT);
+
+        test_MULT("MUL",2'b00,32'd10,32'd20,32'h000000C8);
+        test_MULT("MULH",2'b01,32'h00020000,32'h00020000,32'h00000004);
+        test_MULT("MULHSU",2'b10,32'hFFFFFFFF,32'h00000002,32'hFFFFFFFF);
+        test_MULT("MULHU",2'b11,32'h80000000,32'h00000002,32'h00000001);    
+
+        if(error_count == 0) begin
+            $display("==========================================================");
+            $display(" 🎉 ALL MULT TESTS PASSED! MULT logic is fully verified."); 
+        end else begin
+            $display("==========================================================");
+            $display(" ❌ SIMULATION FAILED: Total Mismatches Found = %0d", error_count);
+        end
+        $finish;   
+    end
+endmodule
+
+
+
+========================================
+FILE: tb/tb_RISCV_Core.v
+========================================
+`timescale 1ns / 1ps
+
+module tb_RISCV_Core();
+
+    reg clk;
+    reg rst_n;
+
+    // ==========================================
+    // 1. Bus Interconnect Wires
+    // ==========================================
+    // Instruction Bus (Core <-> IMEM)
+    wire [31:0] i_addr;
+    wire        i_req;
+    wire [31:0] i_rdata;
+
+    // Data Bus Master (Core <-> Address Decoder)
+    wire [31:0] d_addr;
+    wire [31:0] d_wdata;
+    wire [3:0]  d_we;
+    wire        d_req;
+    wire [31:0] d_rdata;
+    wire        d_ready;
+
+    // Core Diagnostic / Debug Ports
+    wire        core_mispredict;
+    wire [31:0] core_x4;
+
+    // Slave 0: Data Memory (Address Decoder <-> DMEM)
+    wire        dmem_we;
+    wire        dmem_oe;
+    wire [31:0] dmem_rdata;
+
+    // Slave 1: UART Controller (Address Decoder <-> UART_TX)
+    wire        uart_we;
+    wire        uart_re;
+    wire [31:0] uart_rdata;
+    wire        uart_ready;
+    wire        uart_tx_pin;
+
+    // ==========================================
+    // 2. Pure Core Instantiation (DUT)
+    // ==========================================
+    RISCV_Core dut (
+        .clk               (clk),
+        .rst_n             (rst_n),
+        .i_addr            (i_addr),
+        .i_req             (i_req),
+        .i_rdata           (i_rdata),
+        .d_addr            (d_addr),
+        .d_wdata           (d_wdata),
+        .d_we              (d_we),
+        .d_req             (d_req),
+        .d_rdata           (d_rdata),
+        .d_ready           (d_ready),
+        .o_mispredict_flag (core_mispredict), // Debug port
+        .o_debug_x4        (core_x4)          // Debug port: register x4 status
+    );
+
+    // ==========================================
+    // 3. Instruction Memory (ROM)
+    // ==========================================
+    IMEM instruction_memory (
+        .A  (i_addr),
+        .RD (i_rdata),
+        .OE (i_req)
+    );
+
+    // ==========================================
+    // 4. Address Decoder & Bus Interconnect
+    // ==========================================
+    address_decoder addr_dec (
+        .clk        (clk),
+        .rst_n      (rst_n),
+        // Master Interface (From Core)
+        .d_addr     (d_addr),
+        .d_wdata    (d_wdata),
+        .d_we       (d_we),
+        .d_req      (d_req),
+        .d_rdata    (d_rdata),
+        .d_ready    (d_ready),
+
+        // Slave 0: DMEM Interface
+        .dmem_we    (dmem_we),
+        .dmem_oe    (dmem_oe),
+        .dmem_rdata (dmem_rdata),
+
+        // Slave 1: UART Interface
+        .uart_we    (uart_we),
+        .uart_re    (uart_re),
+        .uart_rdata (uart_rdata),
+        .uart_ready (uart_ready)
+    );
+
+    // ==========================================
+    // 5. Data Memory (RAM)
+    // ==========================================
+    DMEM data_memory (
+        .i_Clk (clk),
+        .WE    (dmem_we),
+        .OE    (dmem_oe),
+        .BW    (d_we),
+        .A     (d_addr),
+        .WD    (d_wdata),
+        .RD    (dmem_rdata)
+    );
+
+    // ==========================================
+    // 6. UART Transmitter Peripheral
+    // ==========================================
+    uart_tx #(
+        .CLK_FREQ  (100_000_000), // Match 100MHz testbench clock
+        .BAUD_RATE (10_000_000)   // Accelerated baud for fast simulation
+    ) u_uart (
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .d_addr     (d_addr),
+        .d_wdata    (d_wdata),
+        .uart_we    (uart_we),
+        .uart_re    (uart_re),
+        .uart_rdata (uart_rdata),
+        .uart_ready (uart_ready),
+        .tx_pin     (uart_tx_pin)
+    );
+
+    // ==========================================
+    // 7. Clock Generation (100MHz -> 10ns period)
+    // ==========================================
+    initial begin
+        clk = 0;
+        forever #5 clk = ~clk;
+    end
+
+    // ==========================================
+    // 8. Simulation Flow Control
+    // ==========================================
+    initial begin
+        $dumpfile("build/core_waveform.vcd");
+        $dumpvars(0, tb_RISCV_Core);
+
+        // Active-low asynchronous reset pulse
+        rst_n = 1'b0;
+        #20; 
+        rst_n = 1'b1;
+        
+        $display("=========================================================");
+        $display(" 🚀 RISC-V EXTENDED VERIFICATION (BUGS 1, 2 & 4 AUDIT)");
+        $display("=========================================================");
+
+        #300000; 
+        
+        $display("=========================================================");
+        $display(" 🛑 SIMULATION TIMEOUT REACHED (TEST FAILED / STALLED)");
+        $display(" Last PC Executed: 0x%08h | Status Register x4: 0x%08h", dut.PCE, core_x4);
+        $display("=========================================================");
+        $finish;
+    end
+
+    // ==========================================
+    // 9. UART Output Console Sniffer (Live Stream)
+    // ==========================================
+    always @(posedge clk) begin
+        if (rst_n && uart_we && (d_addr == 32'h30000000) && uart_ready) begin
+            if (d_wdata[7:0] == 8'h0A) begin
+                $display(" 📡 [UART BUS TX] Captured Character: '\\n' (Hex: 0x0a)");
+            end else begin
+                $display(" 📡 [UART BUS TX] Captured Character: '%c' (Hex: 0x%02h)", d_wdata[7:0], d_wdata[7:0]);
+            end
+        end
+    end
+
+    // ==========================================
+    // 10. Execution Monitoring & Kill-Switches
+    // ==========================================
+    reg [31:0] last_pc = 32'hFFFFFFFF; 
+    reg [63:0] saved_mispredict_time = 0; 
+    
+    always @(posedge clk) begin
+        // Live Instruction Trace
+        if (rst_n && (dut.PCF !== last_pc)) begin
+            $display("Time: %0t | PC: 0x%h | Instr: 0x%h", $time, dut.PCF, dut.InstrF);
+            last_pc <= dut.PCF;
+        end
+
+        // Track Speculative Recovery Events
+        if (core_mispredict && saved_mispredict_time == 0) begin
+            saved_mispredict_time <= $time;
+        end
+
+        // ---------------------------------------------------------------------
+        // PASS KILL-SWITCH: Final infinite loop at 0x00000378
+        // ---------------------------------------------------------------------
+        if (dut.PCE == 32'h00000378) begin
+            $display("=========================================================");
+            $display(" ✅ ALL TESTS PASSED!");
+            $display(" 🏁 Core successfully passed all 14 test suites:");
+            $display("    - Standard RV32I Base ALU, Shifts, Branches, Memory");
+            $display("    - Custom Extensions: Zmmul, Xicrc, Zbb");
+            $display("    - Bug 1 Audit: No shift hijacking on slli/srli");
+            $display("    - Bug 2 Audit: No false stalls or corruption on x0");
+            $display("    - Bug 4 Audit: RAS stack push gating under pipeline stalls");
+            $display("    - SoC Interconnect: UART flow control & bus arbitration");
+            $display(" Status Register x4 = 0x%08h", core_x4);
+            if (saved_mispredict_time > 0) begin
+                $display(" 💡 [%0t] RAS Recovery Event verified natively.", saved_mispredict_time);
+            end
+            $display("=========================================================");
+            #2000; // Allow remaining UART frame to finish transmitting
+            $finish;
+        end
+
+        // ---------------------------------------------------------------------
+        // FAIL KILL-SWITCHES: Divergence to any fail trap
+        // ---------------------------------------------------------------------
+        else if (dut.PCE == 32'h00000358) begin
+            $display("=========================================================");
+            $display(" ❌ TEST FAILED!");
+            $display(" 🚨 Firmware diverted to FAIL_TRAP at PC: 0x%08h", dut.PCE);
+            $display(" 🚨 Error Code Register x4: 0x%08h", core_x4);
+            $display("=========================================================");
+            #20;
+            $finish;
+        end
+    end
+
+endmodule
+========================================
+FILE: tb/tb_Register_File.v
+========================================
+`timescale 1ns / 1ps
+
+module tb_Register_File();
+
+    // 1. Declare Testbench Signals
+    reg  [4:0]  A1;
+    reg  [4:0]  A2;
+    reg  [4:0]  A3;
+    reg  [31:0] ResultW;
+    reg         RegWriteW;
+    reg         i_Clk;
+    reg         i_Rst;
+
+    wire [31:0] RD1D;
+    wire [31:0] RD2D;
+
+    // Error tracking counter
+    integer error_count = 0;
+
+    // 2. Instantiate the Register File
+    Register_File #(
+        .p_DATA_DMEM_SIZE(4096)
+    ) uut (
+        .A1(A1),
+        .A2(A2),
+        .A3(A3),
+        .ResultW(ResultW),
+        .RegWriteW(RegWriteW),
+        .i_Clk(i_Clk),
+        .i_Rst(i_Rst),
+        .RD1D(RD1D),
+        .RD2D(RD2D)
+    );
+
+    // 3. Generate a 100MHz Clock (Toggles every 5ns)
+    always #5 i_Clk = ~i_Clk;
+
+    // 4. Test Sequence
+    initial begin
+        // Output waveform to the build folder
+        $dumpfile("build/rf_waveform.vcd");
+        $dumpvars(0, tb_Register_File);
+
+        $display("========================================================================================================");
+        $display("                              AUTOMATED REGISTER FILE VERIFICATION SUITE                                ");
+        $display("========================================================================================================");
+
+        // Initialize all inputs
+        i_Clk = 0;
+        i_Rst = 1; // Assert reset
+        A1 = 0; A2 = 0; A3 = 0;
+        ResultW = 0; RegWriteW = 0;
+
+        // ---------------------------------------------------------
+        // TEST 1: Reset & Bare-Metal Initialization
+        // ---------------------------------------------------------
+        #15;        // Hold reset for a few clock cycles
+        i_Rst = 0;  // Release reset
+        #10;        
+        A1 = 5'd2;  // Read sp (x2)
+        A2 = 5'd3;  // Read gp (x3)
+        #1;         // Wait 1ns for combinational read
+
+        // Expected SP: 0x10010000 + 4096 - 4 = 0x10010FFC
+        if (RD1D === 32'h10010FFC && RD2D === 32'h10010000) begin
+            $display("RESET_CHECK | [PASS]");
+        end else begin
+            $display("RESET_CHECK | [FAIL] ❌ MISMATCH DETECTED!");
+            error_count = error_count + 1;
+        end
+        $display("    Actual   : SP (x2)=%h, GP (x3)=%h", RD1D, RD2D);
+        $display("    Expected : SP (x2)=10010ffc, GP (x3)=10010000");
+        $display("--------------------------------------------------------------------------------------------------------");
+
+        // ---------------------------------------------------------
+        // TEST 2: Normal Write & Read
+        // ---------------------------------------------------------
+        @(posedge i_Clk); 
+        A3 = 5'd5;              // Target register x5
+        ResultW = 32'hDEADBEEF; // Data to write
+        RegWriteW = 1;          // Enable write
+        
+        @(posedge i_Clk);       // Wait for the next clock cycle
+        RegWriteW = 0;          // Turn off write
+        A1 = 5'd5;              // Read x5
+        #1;
+
+        if (RD1D === 32'hDEADBEEF) begin
+            $display("NORMAL_WRITE| [PASS]");
+        end else begin
+            $display("NORMAL_WRITE| [FAIL] ❌ MISMATCH DETECTED!");
+            error_count = error_count + 1;
+        end
+        $display("    Actual   : Read x5=%h", RD1D);
+        $display("    Expected : Read x5=deadbeef");
+        $display("--------------------------------------------------------------------------------------------------------");
+
+        // ---------------------------------------------------------
+        // TEST 3: x0 Hardwired Protection
+        // ---------------------------------------------------------
+        @(posedge i_Clk);
+        A3 = 5'd0;              // Target register x0
+        ResultW = 32'hFFFFFFFF; // Try to overwrite it with 1s
+        RegWriteW = 1;
+        
+        @(posedge i_Clk);
+        RegWriteW = 0;
+        A1 = 5'd0;              // Read x0
+        #1;
+
+        if (RD1D === 32'h00000000) begin
+            $display("X0_PROTECT  | [PASS]");
+        end else begin
+            $display("X0_PROTECT  | [FAIL] ❌ MISMATCH DETECTED!");
+            error_count = error_count + 1;
+        end
+        $display("    Actual   : Read x0=%h", RD1D);
+        $display("    Expected : Read x0=00000000");
+        $display("--------------------------------------------------------------------------------------------------------");
+
+        // ---------------------------------------------------------
+        // TEST 4: RegWrite Enable Signal Check
+        // ---------------------------------------------------------
+        @(posedge i_Clk);
+        A3 = 5'd10;             // Target register x10
+        ResultW = 32'h12345678; 
+        RegWriteW = 0;          // WRITE DISABLED!
+        
+        @(posedge i_Clk);
+        A1 = 5'd10;             // Read x10
+        #1;
+
+        if (RD1D === 32'h00000000) begin
+            $display("WRITE_DISABLE|[PASS]");
+        end else begin
+            $display("WRITE_DISABLE|[FAIL] ❌ MISMATCH DETECTED!");
+            error_count = error_count + 1;
+        end
+        $display("    Actual   : Read x10=%h", RD1D);
+        $display("    Expected : Read x10=00000000");
+        $display("--------------------------------------------------------------------------------------------------------");
+
+        // Final Summary Report
+        $display("========================================================================================================");
+        if (error_count == 0) begin
+            $display(" 🎉 ALL REGISTER FILE TESTS PASSED! Register File logic is fully verified.");
+        end else begin
+            $display(" ❌ SIMULATION FAILED: Total Mismatches Found = %0d", error_count);
+        end
+        $display("========================================================================================================");
+        $finish;
+    end
+
+endmodule
+========================================
+FILE: tb/tb_ZBC.v
+========================================
+`timescale 1ns/1ps
+
+module tb_ZBC();
+    reg         ZBC_En;
+    reg [1:0]   ZBC_Control;
+    reg [31:0]  SrcA;
+    reg [31:0]  SrcB;
+    wire [31:0] ZBC_Result;
+
+    integer error_count = 0;
+
+    ZBC uut (
+        .ZBC_En(ZBC_En),
+        .ZBC_Control(ZBC_Control),
+        .SrcA(SrcA),
+        .SrcB(SrcB),
+        .ZBC_Result(ZBC_Result)
+    );
+
+    task ZBCtest;
+        input [239:0] name;
+        input         in_en;
+        input [1:0]   in_ctrl;
+        input [31:0]  in_A;
+        input [31:0]  in_B;
+        input [31:0]  exp;
+        begin
+            ZBC_En      = in_en;
+            ZBC_Control = in_ctrl;
+            SrcA        = in_A;
+            SrcB        = in_B;
+            #10;
+            if (ZBC_Result === exp) begin
+                $display("%-24s | [PASS] Result = %h", name, ZBC_Result);
+            end else begin
+                $display("%-24s | [FAIL] Actual = %h | Expected = %h", name, ZBC_Result, exp);
+                error_count = error_count + 1;
+            end
+        end
+    endtask
+
+    initial begin
+        ZBCtest("clmul  3 x 5",          1'b1, 2'b01, 32'h00000003, 32'h00000005, 32'h0000000F);
+        ZBCtest("clmul  MSB x MSB",      1'b1, 2'b01, 32'h80000000, 32'h80000000, 32'h00000000);
+        ZBCtest("clmulr MSB x MSB",      1'b1, 2'b10, 32'h80000000, 32'h80000000, 32'h80000000);
+        ZBCtest("clmulh MSB x MSB",      1'b1, 2'b11, 32'h80000000, 32'h80000000, 32'h40000000);
+        ZBCtest("clmulr MSB x 1",        1'b1, 2'b10, 32'h80000000, 32'h00000001, 32'h00000001);
+        ZBCtest("clmul  CRC32 poly",     1'b1, 2'b01, 32'hDEADBEEF, 32'h04C11DB7, 32'h1300A71D);
+        ZBCtest("clmulr CRC32 poly",     1'b1, 2'b10, 32'hDEADBEEF, 32'h04C11DB7, 32'h06453A4C);
+        ZBCtest("clmulh CRC32 poly",     1'b1, 2'b11, 32'hDEADBEEF, 32'h04C11DB7, 32'h03229D26);
+        ZBCtest("ZBC Isolated (En=0)",   1'b0, 2'b01, 32'hDEADBEEF, 32'h04C11DB7, 32'h00000000);
+
+        if (error_count == 0)
+            $display("ALL ZBC TESTS PASSED!");
+        else
+            $display("ZBC SIMULATION FAILED: %0d mismatches", error_count);
+        $finish;
+    end
+endmodule

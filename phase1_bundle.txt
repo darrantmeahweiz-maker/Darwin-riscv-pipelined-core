@@ -1,0 +1,2652 @@
+]633;E;for f in rtl/*.v syn/synth_riscv.tcl tb/tb_CRC.v tb/tb_RISCV_Core.v;cd0c657b-1dcb-4b9a-aa68-e8050cabc33f]633;C========================================
+FILE: rtl/ALU.v
+========================================
+module ALU (
+    input wire [31:0]   SrcAE,
+    input wire [31:0]   SrcBE,
+    input wire [3:0]    ALUControlE,
+    output reg [31:0]   ALUResultE,
+    output              o_Zero //to Control_Unit, then to AND gate
+);
+    localparam c_ALU_OP_PASS = 4'h0;
+    localparam c_ALU_OP_ADD  = 4'h1;
+    localparam c_ALU_OP_SUB  = 4'h2;
+    localparam c_ALU_OP_AND  = 4'h3;
+    localparam c_ALU_OP_OR   = 4'h4;
+    localparam c_ALU_OP_XOR  = 4'h5;
+    localparam c_ALU_OP_SLL  = 4'h6;
+    localparam c_ALU_OP_SRL  = 4'h7;
+    localparam c_ALU_OP_SRA  = 4'h8;
+    localparam c_ALU_OP_SLT  = 4'h9;
+    localparam c_ALU_OP_SLTU = 4'hA;
+    localparam c_ALU_OP_BNE  = 4'hB;
+    localparam c_ALU_OP_BLT  = 4'hC;
+    localparam c_ALU_OP_BGE  = 4'hD;
+    localparam c_ALU_OP_BLTU = 4'hE;
+    localparam c_ALU_OP_BGEU = 4'hF;
+ 
+    // o_Zero becomes a "Branch Condition Met" flag for branch operations
+    assign o_Zero = (ALUControlE == c_ALU_OP_BNE)  ? (SrcAE != SrcBE) :
+                    (ALUControlE == c_ALU_OP_BLT)  ? ($signed(SrcAE) < $signed(SrcBE)) :
+                    (ALUControlE == c_ALU_OP_BGE)  ? ($signed(SrcAE) >= $signed(SrcBE)) :
+                    (ALUControlE == c_ALU_OP_BLTU) ? (SrcAE < SrcBE) :
+                    (ALUControlE == c_ALU_OP_BGEU) ? (SrcAE >= SrcBE) :
+                    (ALUResultE == 32'b0); // Default for ADD, SUB, BEQ, and logical ops
+  
+    always @ (*) begin
+        case (ALUControlE)
+            c_ALU_OP_PASS: ALUResultE = SrcBE;
+            c_ALU_OP_ADD:  ALUResultE = SrcAE + SrcBE;
+            c_ALU_OP_SUB:  ALUResultE = SrcAE - SrcBE;
+            c_ALU_OP_AND:  ALUResultE = SrcAE & SrcBE;
+            c_ALU_OP_OR:   ALUResultE = SrcAE | SrcBE;
+            c_ALU_OP_XOR:  ALUResultE = SrcAE ^ SrcBE;
+            c_ALU_OP_SLL:  ALUResultE = SrcAE << SrcBE[4:0];
+            c_ALU_OP_SRL:  ALUResultE = SrcAE >> SrcBE[4:0];
+            c_ALU_OP_SRA:  ALUResultE = $signed(SrcAE) >>> SrcBE[4:0];
+            c_ALU_OP_SLT:   ALUResultE = ($signed(SrcAE) < $signed(SrcBE)) ? 32'd1 : 32'd0;
+            c_ALU_OP_SLTU:  ALUResultE = ($unsigned(SrcAE) < $unsigned(SrcBE)) ? 32'd1 : 32'd0;
+            default:       ALUResultE = 32'b0;
+        endcase
+    end
+endmodule
+
+
+========================================
+FILE: rtl/Adder_PCPlus4.v
+========================================
+module Adder_PCPlus4 (
+    input   [31:0]  PCF,
+    output  [31:0]  PCPlus4F
+);
+
+assign PCPlus4F = PCF + 4;
+endmodule
+========================================
+FILE: rtl/Adder_PC_Target.v
+========================================
+module Adder_PC_Target (
+    input   [31:0]  ImmExtE,
+    input   [31:0]  PCE,
+    output  [31:0]  PCTargetE
+);
+
+assign PCTargetE = PCE+ImmExtE;
+endmodule
+========================================
+FILE: rtl/Address_Decoder.v
+========================================
+`timescale 1ns / 1ps
+
+module address_decoder (
+    input  wire        clk,
+    input  wire        rst_n,
+
+    // ==========================================
+    // Master Interface (From RISCV_Core D-Bus)
+    // ==========================================
+    input  wire [31:0] d_addr,
+    input  wire [31:0] d_wdata,
+    input  wire [3:0]  d_we,
+    input  wire        d_req,
+    output reg  [31:0] d_rdata,
+    output reg         d_ready,
+
+    // ==========================================
+    // Slave 0: Data Memory (DMEM) Interface
+    // ==========================================
+    output wire        dmem_we,
+    output wire        dmem_oe,
+    input  wire [31:0] dmem_rdata,
+
+    // ==========================================
+    // Slave 1: UART Controller Interface
+    // ==========================================
+    output wire        uart_we,
+    output wire        uart_re,
+    input  wire [31:0] uart_rdata,
+    input  wire        uart_ready
+);
+
+    // ==========================================
+    // Memory Map Decoding
+    // ==========================================
+    wire sel_dmem = d_req && (d_addr[31:12] == 20'h10010);
+    wire sel_uart = d_req && (d_addr[31:4]  == 28'h3000000);
+    
+    // ==========================================
+    // Slave Request Routing
+    // ==========================================
+    assign dmem_we = sel_dmem && (|d_we);
+    assign dmem_oe = sel_dmem && (d_we == 4'b0000);
+
+    assign uart_we = sel_uart && (|d_we);
+    assign uart_re = sel_uart && (d_we == 4'b0000);
+
+    // ==========================================
+    // 1-Cycle Synchronous BRAM Read Handshake
+    // ==========================================
+    reg dmem_read_ready;
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            dmem_read_ready <= 1'b0;
+        end else if (dmem_oe && !dmem_read_ready) begin
+            dmem_read_ready <= 1'b1; // Data latched into BRAM output register
+        end else begin
+            dmem_read_ready <= 1'b0; // Ready for next access
+        end
+    end
+
+    // ==========================================
+    // Master Response Multiplexing
+    // ==========================================
+    always @(*) begin
+        if (sel_uart) begin
+            d_rdata = uart_rdata;
+            d_ready = uart_ready;
+        end else if (sel_dmem) begin
+            d_rdata = dmem_rdata;
+            // Writes finish in 1 cycle; Reads wait 1 cycle for synchronous BRAM output
+            d_ready = dmem_oe ? dmem_read_ready : 1'b1;
+        end else begin
+            d_rdata = 32'h00000000;
+            d_ready = 1'b1;
+        end
+    end
+
+endmodule
+========================================
+FILE: rtl/BITMANIP.v
+========================================
+module BITMANIP (
+    input  wire        BIT_En,
+    input  wire [31:0] SrcAE,
+    input  wire [31:0] SrcBE,
+    input  wire [2:0]  BIT_Control,
+    output reg  [31:0] BIT_Result
+);
+
+    wire [31:0] op_a = BIT_En ? SrcAE : 32'h00000000;
+    wire [31:0] op_b = BIT_En ? SrcBE : 32'h00000000;
+
+    always @(*) begin : proc_bitmanip
+        integer i;
+
+        BIT_Result = 32'h00000000;
+
+        if (!BIT_En) begin
+            BIT_Result = 32'h00000000;
+        end else begin
+            case (BIT_Control)
+                3'b000: begin // clz (count leading zeros)
+                    BIT_Result = 32'd32;
+                    for (i = 0; i < 32; i = i + 1) begin
+                        if (op_a[i]) begin
+                            BIT_Result = 31 - i;
+                        end
+                    end
+                end
+
+                3'b001: begin // cpop (population count)
+                    BIT_Result = 32'd0;
+                    for (i = 0; i < 32; i = i + 1) begin
+                        BIT_Result = BIT_Result + {31'd0, op_a[i]};
+                    end
+                end
+
+                3'b010: begin // rev8 (byte reverse / RV32 endian swap)
+                    BIT_Result = {op_a[7:0], op_a[15:8], op_a[23:16], op_a[31:24]};
+                end
+
+                3'b011: begin // rol (rotate left)
+                    if (op_b[4:0] == 5'd0) begin
+                        BIT_Result = op_a;
+                    end else begin
+                        BIT_Result = (op_a << op_b[4:0]) | (op_a >> (6'd32 - {1'b0, op_b[4:0]}));
+                    end
+                end
+
+                3'b100: begin // ror (rotate right)
+                    if (op_b[4:0] == 5'd0) begin
+                        BIT_Result = op_a;
+                    end else begin
+                        BIT_Result = (op_a >> op_b[4:0]) | (op_a << (6'd32 - {1'b0, op_b[4:0]}));
+                    end
+                end
+
+                3'b101: begin // ctz (count trailing zeros)
+                    BIT_Result = 32'd32;
+                    for (i = 31; i >= 0; i = i - 1) begin
+                        if (op_a[i]) begin
+                            BIT_Result = i;
+                        end
+                    end
+                end
+
+                3'b110: begin // min (signed minimum)
+                    BIT_Result = ($signed(op_a) < $signed(op_b)) ? op_a : op_b;
+                end
+
+                3'b111: begin // max (signed maximum)
+                    BIT_Result = ($signed(op_a) > $signed(op_b)) ? op_a : op_b;
+                end
+
+                default: begin
+                    BIT_Result = 32'h00000000;
+                end
+            endcase
+        end
+    end
+
+endmodule
+========================================
+FILE: rtl/Branch_Monitor.v
+========================================
+module Branch_Monitor(
+    input   [31:0]  Predicted_PCE,
+    input   [31:0]  ALUResultE,
+    input           Pop_EnableE,
+    output          Mispredict_Flag
+);
+    //The Mispredict_Flag goes HIGH if and only if:
+    //1) The current instruction is actually a return (Pop_EnableE == 1)
+    //2) The Predicted_PCE != ALUResultE);
+
+    assign Mispredict_Flag = Pop_EnableE & (Predicted_PCE != ALUResultE);
+endmodule
+========================================
+FILE: rtl/CRC.v
+========================================
+`include "core_config.vh"
+
+module CRC(
+    input wire        CRC_En,
+    input wire [1:0]  CRC_Control,
+    input wire [31:0] SrcA,
+    input wire [31:0] SrcB, 
+    output reg [31:0] CRC_Result
+);
+
+`ifdef ENABLE_CRC_ISO
+    wire        iso_en_8    = CRC_En & (CRC_Control == 2'b00);
+    wire        iso_en_16   = CRC_En & (CRC_Control == 2'b01);
+    wire        iso_en_32   = CRC_En & (CRC_Control == 2'b10);
+
+    wire [31:0] data_8      = iso_en_8  ? SrcA : 32'h00000000;
+    wire [31:0] seed_8      = iso_en_8  ? SrcB : 32'h00000000;
+    wire [31:0] data_16     = iso_en_16 ? SrcA : 32'h00000000;
+    wire [31:0] seed_16     = iso_en_16 ? SrcB : 32'h00000000;
+    wire [31:0] data_32     = iso_en_32 ? SrcA : 32'h00000000;
+    wire [31:0] seed_32     = iso_en_32 ? SrcB : 32'h00000000;
+`else
+    wire [31:0] data_8      = SrcA;
+    wire [31:0] seed_8      = SrcB;
+    wire [31:0] data_16     = SrcA;
+    wire [31:0] seed_16     = SrcB;
+    wire [31:0] data_32     = SrcA;
+    wire [31:0] seed_32     = SrcB;
+`endif
+
+
+    // CRC8/SMBus (0x07), MSB-first
+    function [7:0] CRC8 (input [31:0] data, input [31:0] seed); //8'h07
+        reg [7:0] crc;
+        reg       inv;
+        integer   i;
+        begin
+            crc = seed[7:0];
+            for (i=31; i>=0; i = i -1) begin
+                inv = crc[7] ^ data[i];
+                crc = (crc << 1) ^ ({8{inv}} & 8'h07);
+            end
+            CRC8 = crc;
+        end
+    endfunction
+
+    // CRC16/BUYPASS (0x8005), MSB-first
+    function [15:0] CRC16 (input [31:0] data, input [31:0] seed); //16'h8005
+        reg [15:0] crc;
+        reg inv;
+        integer i;
+        begin
+            crc = seed[15:0];
+            for (i=31; i>=0; i = i -1) begin
+                inv = crc[15] ^ data[i];
+                crc = (crc << 1) ^ ({16{inv}} & 16'h8005);
+            end
+            CRC16 = crc;
+        end
+    endfunction
+
+    // CRC32/MPEG-2 (0x04C11DB7), MSB-first 
+    function [31:0] CRC32 (input [31:0] data, input [31:0] seed); //32'h04C11DB7
+        reg [31:0] crc;
+        reg inv;
+        integer i;
+        begin
+            crc = seed;
+            for (i=31; i>=0; i = i -1) begin
+                inv = crc[31] ^ data[i];
+                crc = (crc << 1) ^ ({32{inv}} & 32'h04C11DB7);
+            end
+            CRC32 = crc;
+        end
+    endfunction
+
+    always @(*) begin 
+`ifdef ENABLE_CRC_ISO
+    if (!CRC_En) begin
+        CRC_Result = 32'h00000000;
+    end else begin
+        case (CRC_Control)
+            2'b00: CRC_Result = {24'h000000, CRC8(data_8, seed_8)};
+            2'b01: CRC_Result = {16'h0000, CRC16(data_16, seed_16)};
+            2'b10: CRC_Result = CRC32(data_32, seed_32);
+            default: CRC_Result = 32'h00000000;
+        endcase
+    end
+`else
+        case (CRC_Control)
+            2'b00: CRC_Result = {24'h000000, CRC8(data_8, seed_8)};
+            2'b01: CRC_Result = {16'h0000, CRC16(data_16, seed_16)};
+            2'b10: CRC_Result = CRC32(data_32, seed_32);
+            default: CRC_Result = 32'h00000000;
+        endcase
+`endif
+    end
+endmodule
+========================================
+FILE: rtl/Control_Unit.v
+========================================
+`include "core_config.vh"
+
+module Control_Unit (
+    input       [6:0]   op,
+    input       [2:0]   funct3,
+    input       [6:0]   funct7,  
+    input       [4:0]   rs2D, 
+
+    output reg          RegWriteD,
+    output reg  [1:0]   ResultSrcD,
+    output reg          MemWriteD,
+    output reg  [1:0]   JumpD,
+    output reg          BranchD,
+
+    output reg  [2:0]   ExecSelD,
+    output reg  [2:0]   BITControlD,
+    output reg  [1:0]   MultControlD,
+    output reg  [1:0]   CRCControlD,
+    output reg  [3:0]   ALUControlD,
+    output reg          ALUSrcBD,
+    output reg  [1:0]   ALUSrcAD,  
+    output reg  [2:0]   ImmSrcD     
+);
+
+    always @(*) begin
+        // Complete default assignments (Prevents inferred latches in Synopsys DC)
+        RegWriteD    = 1'b0;
+        ResultSrcD   = 2'b00;
+        MemWriteD    = 1'b0;
+        JumpD        = 2'b00;
+        BranchD      = 1'b0;
+
+        ExecSelD     = 3'b000;
+        BITControlD  = 3'b000;   // <--- Fixed: prevents 3-bit latch inference
+        MultControlD = 2'b00;
+        CRCControlD  = 2'b00;
+
+        ALUControlD  = 4'b0000;
+        ALUSrcBD     = 1'b0;
+        ALUSrcAD     = 2'b00; 
+        ImmSrcD      = 3'b000;
+
+        case (op)
+            7'b0110011, 7'b0010011: begin   
+                RegWriteD   = 1'b1;
+                ResultSrcD  = 2'b00;
+                ALUSrcBD    = (op == 7'b0010011);
+                ImmSrcD     = 3'b000;
+
+               if (op == 7'b0010011) begin
+`ifdef ENABLE_ZBB
+                    case ({funct7, funct3, rs2D})
+                        {7'b0110000, 3'b001, 5'b00000}: begin // clz
+                            ExecSelD    = 3'b011;
+                            BITControlD = 3'b000;
+                        end
+                        {7'b0110000, 3'b001, 5'b00001}: begin // ctz
+                            ExecSelD    = 3'b011;
+                            BITControlD = 3'b101;
+                        end
+                        {7'b0110000, 3'b001, 5'b00010}: begin // cpop
+                            ExecSelD    = 3'b011;
+                            BITControlD = 3'b001;
+                        end
+                        {7'b0110100, 3'b101, 5'b11000}: begin // rev8
+                            ExecSelD    = 3'b011;
+                            BITControlD = 3'b010;
+                        end
+                        default: ; // Preserves standard slli, srli, srai
+                    endcase
+`endif
+                end else begin
+                    case (funct7)
+`ifdef ENABLE_ZBB
+                        7'b0110000: begin
+                            if (funct3 == 3'b001 || funct3 == 3'b101) begin
+                                ExecSelD     = 3'b011;
+                                BITControlD  = (funct3 == 3'b001) ? 3'b011 : 3'b100;
+                            end
+                        end
+`endif
+`ifdef ENABLE_ZMMUL      
+                        7'b0000001: begin
+                            if (funct3[2] == 1'b0) begin //MUL/MLH/MULHSU/MULHU only
+                                ExecSelD     = 3'b001;
+                                MultControlD = funct3[1:0];
+                            end
+                        end
+`endif
+`ifdef ENABLE_XICRC
+                        7'b1000000: begin
+                            ExecSelD     = 3'b010;
+                            CRCControlD  = funct3[1:0];
+                        end
+`endif
+                        7'b0000101: begin
+                            case (funct3)
+`ifdef ENABLE_ZBC
+                                3'b001, 3'b010, 3'b011: begin
+                                    ExecSelD = 3'b100;  // clmul / clmulr / clmulh
+                                end
+`endif
+`ifdef ENABLE_ZBB
+                                3'b100: begin // min (signed)
+                                    ExecSelD    = 3'b011;
+                                    BITControlD = 3'b110;
+                                end
+                                3'b110: begin // max (signed)
+                                    ExecSelD    = 3'b011;
+                                    BITControlD = 3'b111;
+                                end
+`endif
+                                default: ;
+                            endcase
+                        end
+                        default: ;
+                    endcase
+                end
+
+                case (funct3)
+                    3'b000: ALUControlD = (funct7[5] == 1'b1 && op == 7'b0110011) ? 4'h2 : 4'h1;
+                    3'b001: ALUControlD = 4'h6;
+                    3'b010: ALUControlD = 4'h9;
+                    3'b011: ALUControlD = 4'hA;
+                    3'b100: ALUControlD = 4'h5;
+                    3'b101: ALUControlD = (funct7[5] == 1'b1) ? 4'h8 : 4'h7;
+                    3'b110: ALUControlD = 4'h4;
+                    3'b111: ALUControlD = 4'h3;
+                    default: ALUControlD = 4'h0;
+                endcase
+            end
+
+            7'b0000011: begin               
+                RegWriteD   = 1'b1;
+                ResultSrcD  = 2'b01;
+                ALUSrcBD    = 1'b1;
+                ImmSrcD     = 3'b000;
+                ALUControlD = 4'h1;
+            end
+
+            7'b0100011: begin               
+                MemWriteD   = 1'b1;
+                ALUSrcBD    = 1'b1;
+                ImmSrcD     = 3'b001;
+                ALUControlD = 4'h1;
+            end
+
+            7'b1100011: begin               
+                ALUSrcBD    = 1'b0;
+                ImmSrcD     = 3'b010;   
+                BranchD     = 1'b1;
+                case(funct3)
+                    3'b000: ALUControlD = 4'h2;
+                    3'b001: ALUControlD = 4'hB;
+                    3'b100: ALUControlD = 4'hC;
+                    3'b101: ALUControlD = 4'hD;
+                    3'b110: ALUControlD = 4'hE;
+                    3'b111: ALUControlD = 4'hF;
+                    default: ALUControlD = 4'h0;
+                endcase
+            end
+
+            7'b1101111: begin               
+                RegWriteD   = 1'b1;
+                JumpD       = 2'b01;
+                ResultSrcD  = 2'b10;
+                ImmSrcD     = 3'b011;
+            end
+
+            7'b1100111: begin               
+                RegWriteD   = 1'b1;
+                JumpD       = 2'b10;
+                ResultSrcD  = 2'b10;
+                ALUSrcBD    = 1'b1;
+                ImmSrcD     = 3'b000;
+                ALUControlD = 4'h1;
+            end
+
+            7'b0110111: begin   
+                RegWriteD   = 1'b1;
+                ResultSrcD  = 2'b00;
+                ALUSrcAD    = 2'b10;  
+                ALUSrcBD    = 1'b1;
+                ImmSrcD     = 3'b100;
+                ALUControlD = 4'h0;
+            end
+
+            7'b0010111: begin 
+                RegWriteD   = 1'b1;
+                ResultSrcD  = 2'b00;
+                ALUSrcAD    = 2'b01;
+                ALUSrcBD    = 1'b1;
+                ImmSrcD     = 3'b100;
+                ALUControlD = 4'h1;
+            end
+
+            7'b1110011, 7'b0001111: begin               
+            end
+
+            default: begin
+            end
+        endcase
+    end
+endmodule
+========================================
+FILE: rtl/DMEM.v
+========================================
+module DMEM (
+    input  wire        i_Clk,
+    input  wire        WE,
+    input  wire        OE,
+    input  wire [3:0]  BW,
+    input  wire [31:0] A,
+    input  wire [31:0] WD,
+    output reg  [31:0] RD
+);
+
+    // Hint to Quartus to map directly to M10K Block RAM
+    (* ramstyle = "M10K" *) reg [31:0] RAM [0:1023]; // 4KB (1024 words x 32 bits)
+
+    integer i;
+    initial begin
+        for (i = 0; i < 1024; i = i + 1) begin
+            RAM[i] = 32'h00000000;
+        end
+        RD = 32'h00000000;
+    end
+
+    // Zero-gate wire slice (replaces 32-bit subtractor)
+    wire [9:0] word_index = A[11:2];
+
+    // Synchronous Write (Byte-Enabled) & Synchronous Read for True BRAM Inference
+    always @(posedge i_Clk) begin
+        if (WE) begin
+            if (BW[0]) RAM[word_index][7:0]   <= WD[7:0];
+            if (BW[1]) RAM[word_index][15:8]  <= WD[15:8];
+            if (BW[2]) RAM[word_index][23:16] <= WD[23:16];
+            if (BW[3]) RAM[word_index][31:24] <= WD[31:24];
+        end
+        if (OE) begin
+            RD <= RAM[word_index];
+        end
+    end
+
+endmodule
+========================================
+FILE: rtl/Extend.v
+========================================
+module extend (
+    input       [31:7]  InstrD,
+    input       [2:0]   ImmSrcD,
+    output reg  [31:0]  ImmExt
+);
+
+always @(*) begin
+    case(ImmSrcD)
+        3'b000: ImmExt = {{20{InstrD[31]}},InstrD[31:20]};                              //I-type (addi,lw,jalr)
+        3'b001: ImmExt = {{20{InstrD[31]}},InstrD[31:25],InstrD[11:7]};                 //S-type (sw)
+        3'b010: ImmExt = {{20{InstrD[31]}},InstrD[7],InstrD[30:25],InstrD[11:8],1'b0};  //B-type (Bne)
+        3'b011: ImmExt = {{12{InstrD[31]}},InstrD[19:12],InstrD[20],InstrD[30:21],1'b0};//J-type (jal)
+        3'b100: ImmExt = {InstrD[31:12],12'b0};                                         //U-type (lui,auipc)
+        default: ImmExt = 32'b0;
+    endcase
+end
+endmodule
+========================================
+FILE: rtl/Hazard_Unit.v
+========================================
+module Hazard_Unit (
+    // ==========================================
+    // Input for Data Forwarding (EX Stage)
+    // ==========================================
+    input       [4:0]   Rs1E,
+    input       [4:0]   Rs2E,
+    input       [4:0]   RdM, RdW,
+    input               RegWriteM, RegWriteW,
+    input               Mispredict_Flag,
+
+    // ==========================================
+    // Input for Load-Use Stalls (ID Stage)
+    // ==========================================
+    input       [4:0]   Rs1D,
+    input       [4:0]   Rs2D,
+    input       [4:0]   RdE,
+    input       [1:0]   ResultSrcE, // bit 0 detects whether EX stage is a Load
+
+    // ==========================================
+    // Input for Control Hazards (EX Stage)
+    // ==========================================
+    input       [1:0]   PCSrcE,     // >0 means Branch/Jump taken
+
+    // ==========================================
+    // NEW: Inputs for Bus Handshake (MEM Stage)
+    // ==========================================
+    input  wire         d_req,      // Core requested memory/peripheral access
+    input  wire         d_ready,    // Memory/peripheral ready handshake (1=ready, 0=wait)
+
+    // ==========================================
+    // Hazard Control Outputs
+    // ==========================================
+    output reg  [1:0]   ForwardAE, ForwardBE,
+    output reg          StallF, StallD,
+    output reg          StallE, StallM, // NEW: Freeze EX & MEM when D-Bus waits
+    output reg          FlushD, FlushE
+);
+
+    reg  lwStall;
+    wire d_stall;
+
+    // Data bus stall occurs when access is requested but peripheral/BRAM is not ready
+    assign d_stall = d_req & ~d_ready;
+
+    always @(*) begin
+        // ----------------------------------------------------
+        // 1. Data Forwarding Logic (EX Stage)
+        // ----------------------------------------------------
+        // Forwarding for Operand A (Rs1E)
+        if (RegWriteM && (RdM != 5'b0) && (RdM == Rs1E)) begin
+            ForwardAE = 2'b10;      // Forward from MEM stage
+        end else if (RegWriteW && (RdW != 5'b0) && (RdW == Rs1E)) begin
+            ForwardAE = 2'b01;      // Forward from WB stage
+        end else begin
+            ForwardAE = 2'b00;      // Default: register file output
+        end
+
+        // Forwarding for Operand B (Rs2E)
+        if (RegWriteM && (RdM != 5'b0) && (RdM == Rs2E)) begin
+            ForwardBE = 2'b10;      // Forward from MEM stage
+        end else if (RegWriteW && (RdW != 5'b0) && (RdW == Rs2E)) begin
+            ForwardBE = 2'b01;      // Forward from WB stage
+        end else begin
+            ForwardBE = 2'b00;      // Default: register file output
+        end
+
+        // ----------------------------------------------------
+        // 2. Load-Use Hazard Detection (ID Stage)
+        // ----------------------------------------------------
+        if ((ResultSrcE[0] == 1'b1) && (RdE != 5'b00000) && ((RdE == Rs1D) || (RdE == Rs2D))) begin
+            lwStall = 1'b1;
+        end else begin
+            lwStall = 1'b0;
+        end
+
+        // ----------------------------------------------------
+        // 3. Pipeline Stall Routing
+        // ----------------------------------------------------
+        // Freeze IF and ID on either Load-Use bubble OR external memory wait
+        StallF = lwStall | d_stall;
+        StallD = lwStall | d_stall;
+
+        // Freeze EX and MEM strictly on external memory wait
+        StallE = d_stall;
+        StallM = d_stall;
+
+        // ----------------------------------------------------
+        // 4. Pipeline Flush Routing
+        // ----------------------------------------------------
+        // Flush Decode stage on branch/jump or RAS mispredict,
+        // but NEVER flush if the pipeline is frozen on a bus stall
+        if (!d_stall && ((PCSrcE != 2'b00) || (Mispredict_Flag == 1'b1))) begin
+            FlushD = 1'b1;
+        end else begin
+            FlushD = 1'b0;
+        end
+
+        // Flush Execute stage (insert bubble):
+        // Only insert bubble on Load-Use stall or Control hazard,
+        // and NEVER flush during a d_stall (otherwise the instruction in EX is destroyed)
+        if (!d_stall && (lwStall || (PCSrcE != 2'b00) || (Mispredict_Flag == 1'b1))) begin
+            FlushE = 1'b1;
+        end else begin
+            FlushE = 1'b0;
+        end
+    end
+
+endmodule
+========================================
+FILE: rtl/IMEM.v
+========================================
+module IMEM (
+    input wire [31:0] A,
+    output reg [31:0] RD,
+    input wire        OE        //permanently turned on (1'b1)
+);
+
+    reg [31:0] ROM [0:1023]; //4kb (1024 words x 32bits)
+
+    //$readmemh reads hexadecimal text file and load into ROM array
+    initial begin
+        $readmemh("program.hex",ROM);
+    end
+
+    //Address Translation: PC, program counter counts by 4 (0x0, 0x4, 0x8...)
+    //Shifting right by 2 (divide by 4) converts byte-address into word_index
+    //Assuming IMEM starts at address 0x0000_0000.
+    wire [9:0] word_index = A[11:2];
+
+    //Combinational Read Logic
+    always @(*) begin
+        if (OE) begin
+            RD = ROM[word_index];
+        end else begin
+            RD = 32'h00000013; //NOP instruction (addi x0,x0,0)
+        end
+    end
+endmodule
+        
+
+    
+
+========================================
+FILE: rtl/Instruction_Splitter.v
+========================================
+module Instruction_Splitter(
+    input       [31:0]  InstrD,
+    output      [6:0]   funct7,
+    output      [4:0]   rs2,
+    output      [4:0]   rs1,
+    output      [2:0]   funct3,
+    output      [4:0]   rd,
+    output      [6:0]   opcode,
+    output      [31:0]  Instr
+);
+
+assign funct7 = InstrD[31:25];
+assign rs2 = InstrD[24:20];
+assign rs1 = InstrD[19:15];
+assign funct3 = InstrD[14:12];
+assign rd = InstrD[11:7];
+assign opcode = InstrD[6:0];
+assign Instr = InstrD;
+
+endmodule
+========================================
+FILE: rtl/LSU.v
+========================================
+module LSU (
+    input  wire [2:0]  funct3M,
+    input  wire [1:0]  ALUResultM,          // Bottom 2 bits for byte alignment
+    input  wire [31:0] RD,                  // Raw read data from DMEM
+    output reg  [3:0]  BW,                  // Byte write enable to DMEM
+    output reg  [31:0] Formatted_ReadDataM  // Formatted data to Writeback
+);
+
+    always @(*) begin
+        // Default assignments
+        BW                  = 4'b0000;
+        Formatted_ReadDataM = 32'h00000000;
+
+        // -------------------------------------------------------------
+        // Write Path: Byte Enable (BW) generation
+        // -------------------------------------------------------------
+        case (funct3M[1:0])
+            2'b00: begin // sb (store byte)
+                case (ALUResultM)
+                    2'b00:   BW = 4'b0001;
+                    2'b01:   BW = 4'b0010;
+                    2'b10:   BW = 4'b0100;
+                    2'b11:   BW = 4'b1000;
+                    default: BW = 4'b0001;
+                endcase
+            end
+
+            2'b01: begin // sh (store halfword)
+                case (ALUResultM[1])
+                    1'b0:    BW = 4'b0011;
+                    1'b1:    BW = 4'b1100;
+                    default: BW = 4'b0011;
+                endcase
+            end
+
+            2'b10: begin // sw (store word)
+                BW = 4'b1111;
+            end
+
+            default: begin
+                BW = 4'b0000;
+            end
+        endcase
+
+        // -------------------------------------------------------------
+        // Read Path: Sign/Zero extension and sub-word alignment
+        // -------------------------------------------------------------
+        case (funct3M)
+            3'b000: begin // lb (load byte, sign-extended)
+                case (ALUResultM)
+                    2'b00:   Formatted_ReadDataM = {{24{RD[7]}},  RD[7:0]};
+                    2'b01:   Formatted_ReadDataM = {{24{RD[15]}}, RD[15:8]};
+                    2'b10:   Formatted_ReadDataM = {{24{RD[23]}}, RD[23:16]};
+                    2'b11:   Formatted_ReadDataM = {{24{RD[31]}}, RD[31:24]};
+                    default: Formatted_ReadDataM = {{24{RD[7]}},  RD[7:0]};
+                endcase
+            end
+
+            3'b100: begin // lbu (load byte unsigned, zero-extended)
+                case (ALUResultM)
+                    2'b00:   Formatted_ReadDataM = {24'b0, RD[7:0]};
+                    2'b01:   Formatted_ReadDataM = {24'b0, RD[15:8]};
+                    2'b10:   Formatted_ReadDataM = {24'b0, RD[23:16]};
+                    2'b11:   Formatted_ReadDataM = {24'b0, RD[31:24]};
+                    default: Formatted_ReadDataM = {24'b0, RD[7:0]};
+                endcase
+            end
+
+            3'b001: begin // lh (load halfword, sign-extended)
+                case (ALUResultM[1])
+                    1'b0:    Formatted_ReadDataM = {{16{RD[15]}}, RD[15:0]};
+                    1'b1:    Formatted_ReadDataM = {{16{RD[31]}}, RD[31:16]};
+                    default: Formatted_ReadDataM = {{16{RD[15]}}, RD[15:0]};
+                endcase
+            end
+
+            3'b101: begin // lhu (load halfword unsigned, zero-extended)
+                case (ALUResultM[1])
+                    1'b0:    Formatted_ReadDataM = {16'b0, RD[15:0]};
+                    1'b1:    Formatted_ReadDataM = {16'b0, RD[31:16]};
+                    default: Formatted_ReadDataM = {16'b0, RD[15:0]};
+                endcase
+            end
+
+            3'b010: begin // lw (load word)
+                Formatted_ReadDataM = RD;
+            end
+
+            default: begin
+                Formatted_ReadDataM = RD;
+            end
+        endcase
+    end
+
+endmodule
+========================================
+FILE: rtl/MULT.v
+========================================
+module MULT(
+    input  wire        MULT_En,
+    input  wire [1:0]  MUL_Control,
+    input  wire [31:0] SrcA,
+    input  wire [31:0] SrcB, 
+    output reg  [31:0] MUL_Result
+);
+
+    wire [31:0] op_a = MULT_En ? SrcA : 32'h00000000;
+    wire [31:0] op_b = MULT_En ? SrcB : 32'h00000000;
+
+    wire signed [63:0] mul_ss = $signed(op_a) * $signed(op_b);
+    wire signed [63:0] mul_su = $signed(op_a) * $signed({1'b0, op_b});
+    wire        [63:0] mul_uu = op_a * op_b;
+
+    always @(*) begin
+        if (!MULT_En) begin
+            MUL_Result = 32'h00000000;
+        end else begin
+            case (MUL_Control)
+                2'b00:   MUL_Result = mul_ss[31:0];   // MUL
+                2'b01:   MUL_Result = mul_ss[63:32];  // MULH
+                2'b10:   MUL_Result = mul_su[63:32];  // MULHSU
+                2'b11:   MUL_Result = mul_uu[63:32];  // MULHU
+                default: MUL_Result = 32'h00000000;
+            endcase
+        end
+    end
+endmodule
+========================================
+FILE: rtl/MUX_Fetch_Control.v
+========================================
+module MUX_Fetch_Control (
+    input       [1:0] PCSrcE,
+    input             Pop_Enable,
+    output reg  [1:0] MUX_PCSel
+);
+
+always @(*) begin
+    if (PCSrcE != 2'b00) begin
+        // PRIORITY 1: Execute stage override
+        // Route PCSrcE directly to the MUX (Selects 01 for PCTargetE or 10 for ALUResultE)
+        MUX_PCSel = PCSrcE; 
+        
+    end else if (Pop_Enable == 1'b1) begin
+        // PRIORITY 2: RAS Prediction
+        // Force the MUX to select port 11 (Predicted_PC)
+        MUX_PCSel = 2'b11; 
+        
+    end else begin
+        // PRIORITY 3: Default Sequential Fetch
+        // Force the MUX to select port 00 (PCPlus4F)
+        MUX_PCSel = 2'b00; 
+    end
+end
+endmodule
+========================================
+FILE: rtl/Mux_ALUSrcAE.v
+========================================
+module Mux_ALUSrcAE (
+    input   [1:0]   ALUSrcAE,
+    input   [31:0]  Formatted_SrcAE,
+    input   [31:0]  PCE,
+    output reg [31:0]  SrcAE
+);
+
+always @(*) begin
+    case (ALUSrcAE) 
+        2'b00: SrcAE = Formatted_SrcAE;
+        2'b01: SrcAE = PCE;
+        2'b10: SrcAE = 0;
+        default: SrcAE = Formatted_SrcAE;
+    endcase
+end
+endmodule
+========================================
+FILE: rtl/Mux_ALUSrcBE.v
+========================================
+module Mux_ALUSrcBE (
+    input           ALUSrcBE,
+    input   [31:0]  Formatted_SrcBE,
+    input   [31:0]  ImmExtE,
+    output reg [31:0]  SrcBE
+);
+
+always @(*) begin
+    case (ALUSrcBE) 
+        1'b0: SrcBE = Formatted_SrcBE;
+        1'b1: SrcBE = ImmExtE;
+        default: SrcBE = Formatted_SrcBE;
+    endcase
+end
+endmodule
+========================================
+FILE: rtl/Mux_ExecSelE.v
+========================================
+module Mux_ExecSelE (
+    input       [2:0]   ExecSelE,
+    input       [31:0]  ALU,
+    input       [31:0]  MULT,
+    input       [31:0]  CRC,
+    input       [31:0]  BITMANIP,
+    input       [31:0]  ZBC,
+    output reg  [31:0]  ALUResultE
+);
+
+    always @(*) begin
+        case (ExecSelE) 
+            3'b000:     ALUResultE = ALU;
+            3'b001:     ALUResultE = MULT;
+            3'b010:     ALUResultE = CRC;
+            3'b011:     ALUResultE = BITMANIP;
+            3'b100:     ALUResultE = ZBC;
+            default:    ALUResultE = ALU;
+        endcase
+    end
+endmodule
+========================================
+FILE: rtl/Mux_ForwardAE.v
+========================================
+module Mux_ForwardAE (
+    input   [1:0]   ForwardAE,
+    input   [31:0]  RD1,
+    input   [31:0]  ResultW,
+    input   [31:0]  ALUResultM,
+    output reg [31:0]  Formatted_RD1
+);
+
+always @(*) begin
+    case (ForwardAE) 
+        2'b00: Formatted_RD1 = RD1;
+        2'b01: Formatted_RD1 = ResultW;
+        2'b10: Formatted_RD1 = ALUResultM;
+        default: Formatted_RD1 = RD1;
+    endcase
+end
+endmodule
+========================================
+FILE: rtl/Mux_ForwardBE.v
+========================================
+module Mux_ForwardBE (
+    input   [1:0]   ForwardBE,
+    input   [31:0]  RD2,
+    input   [31:0]  ResultW,
+    input   [31:0]  ALUResultM,
+    output reg [31:0]  Formatted_RD2
+);
+
+always @(*) begin
+    case (ForwardBE) 
+        2'b00: Formatted_RD2 = RD2;
+        2'b01: Formatted_RD2 = ResultW;
+        2'b10: Formatted_RD2 = ALUResultM;
+        default: Formatted_RD2 = RD2;
+    endcase
+end
+endmodule
+========================================
+FILE: rtl/Mux_PC.v
+========================================
+module Mux_PC (
+    input   [1:0]   MUX_PCSel,
+    input   [31:0]  PCPlus4F,
+    input   [31:0]  PCTargetE,
+    input   [31:0]  ALUResultE,
+    input   [31:0]  Predicted_PC,
+    output reg [31:0]  PC_next
+);
+
+always @(*) begin
+    case (MUX_PCSel) 
+        2'b00: PC_next = PCPlus4F;
+        2'b01: PC_next = PCTargetE;
+        2'b10: PC_next = ALUResultE;
+        2'b11: PC_next = Predicted_PC;
+        default: PC_next = PCPlus4F;
+    endcase
+end
+endmodule
+========================================
+FILE: rtl/Mux_ResultSrcW.v
+========================================
+module Mux_ResultSrcW (
+    input  wire [1:0]  ResultSrcW,
+    input  wire [31:0] ALUResultW,
+    input  wire [31:0] ReadDataW,
+    input  wire [31:0] PCPlus4W,
+    output reg  [31:0] ResultW
+);
+
+    always @(*) begin
+        case (ResultSrcW) 
+            2'b00:   ResultW = ALUResultW;
+            2'b01:   ResultW = ReadDataW;
+            2'b10:   ResultW = PCPlus4W;
+            default: ResultW = ALUResultW;
+        endcase
+    end
+endmodule
+========================================
+FILE: rtl/Next_PC_Logic.v
+========================================
+module Next_PC_Logic (
+    input           ZeroE,
+    input           BranchE,
+    input   [1:0]   JumpE,
+    input           Pop_EnableE,       // NEW: Did we use the RAS?
+    input           Mispredict_Flag,   // NEW: Was the RAS wrong?
+    output reg [1:0] PCSrcE
+);
+
+always @(*) begin
+    if (JumpE == 2'b10) begin
+        // It's a JALR. If we used RAS and guessed right, suppress the jump!
+        if (Pop_EnableE && !Mispredict_Flag) begin
+            PCSrcE = 2'b00; // Suppress! Let the predicted instructions flow natively.
+        end else begin
+            PCSrcE = 2'b10; // Mispredict or normal JALR override
+        end
+    end else if (JumpE == 2'b01 || (BranchE == 1'b1 && ZeroE == 1'b1)) begin
+        PCSrcE = 2'b01;
+    end else begin
+        PCSrcE = 2'b00;
+    end
+end
+endmodule
+========================================
+FILE: rtl/Pre_Decoder.v
+========================================
+module Pre_Decoder (
+    input       [31:0]  InstrF,
+    output wire         Push_Enable,
+    output wire         Pop_Enable
+);
+
+    wire [6:0] opF  = InstrF[6:0];
+    wire [4:0] rdF  = InstrF[11:7];
+    wire [4:0] rs1F = InstrF[19:15];
+
+    // Detect if instruction is a CALL
+    wire is_JAL_F   = (opF == 7'b1101111);
+    wire is_JALR_F  = (opF == 7'b1100111); 
+    wire is_Call_F  = (is_JAL_F || is_JALR_F) && (rdF == 5'd1 || rdF == 5'd5); 
+        //5'd1 (x1/ra) --> return address
+        //5'd5 (x5/t0) --> Temporary register / Alternate link register
+
+    // Detect if instruction is a RETURN
+    wire is_Return_F= is_JALR_F && (rs1F == 5'd1 || rs1F == 5'd5) && (rdF == 5'd0);
+
+    assign Push_Enable = is_Call_F;
+    assign Pop_Enable  = is_Return_F;
+
+endmodule
+========================================
+FILE: rtl/RAS.v
+========================================
+module RAS (
+    input  wire        i_clk,
+    input  wire        rst_n,
+    input  wire        Push_Enable,
+    input  wire [31:0] Push_Data,
+    input  wire        Pop_Enable,
+    output wire [31:0] Predicted_PC
+);
+    reg [31:0] stack [0:7];
+    reg [2:0]  sp;
+
+    always @(posedge i_clk or negedge rst_n) begin : proc_ras
+        integer i;
+        if (!rst_n) begin
+            sp <= 3'b000;
+            for (i = 0; i < 8; i = i + 1) begin
+                stack[i] <= 32'h00000000;
+            end
+        end else if (Push_Enable) begin 
+            stack[sp] <= Push_Data;     
+            sp <= sp + 3'd1;
+        end else if (Pop_Enable) begin
+            sp <= sp - 3'd1;
+        end
+    end
+
+    assign Predicted_PC = stack[sp - 3'd1];
+endmodule
+========================================
+FILE: rtl/RISCV_Core.v
+========================================
+`timescale 1ns / 1ps
+`include "core_config.vh"
+
+module RISCV_Core (
+    input  wire        clk,
+    input  wire        rst_n,            // Active-low asynchronous reset
+
+    // ==========================================
+    // Existing Bus Ports
+    // ==========================================
+    output wire        o_mispredict_flag,// Debug: passes Mispredict_Flag
+    output wire [31:0] o_debug_x4,       // Debug: passes register x4
+
+    // ==========================================
+    // Instruction Bus Interface (I-Bus)
+    // ==========================================
+    output wire [31:0] i_addr,           // Instruction fetch address (PCF)
+    output wire        i_req,            // Instruction fetch request
+    input  wire [31:0] i_rdata,          // Incoming instruction (InstrF)
+
+    // ==========================================
+    // Data Bus Interface (D-Bus)
+    // ==========================================
+    output wire [31:0] d_addr,           // Memory access address (ALUResultM)
+    output wire [31:0] d_wdata,          // Memory write data (WriteDataM)
+    output wire [3:0]  d_we,             // Byte-write enables (sb=0001, sh=0011, sw=1111)
+    output wire        d_req,            // Memory read/write request
+    input  wire [31:0] d_rdata,          // Incoming raw load data
+    input  wire        d_ready           // 1 when memory/peripheral is ready, 0 when waiting
+);
+
+    // =========================================================================
+    // 1. INTERNAL WIRE DECLARATIONS
+    // =========================================================================
+
+    // --- Hazard Unit ---
+    wire        StallF, StallD, StallE, StallM, FlushD, FlushE;
+    wire [1:0]  ForwardAE, ForwardBE;
+    wire        Mispredict_Flag;
+
+    // --- Fetch Stage (IF) ---
+    wire [31:0] PC_next, PCF, PCPlus4F, InstrF;
+    wire [1:0]  MUX_PCSel;
+    wire        Push_EnableF, Pop_EnableF;
+    wire [31:0] Predicted_PCF;
+
+    // --- Decode Stage (ID) ---
+    wire [31:0] InstrD, PCD, PCPlus4D, Predicted_PCD;
+    wire        Pop_EnableD;
+    wire [6:0]  opD, funct7D;
+    wire [4:0]  Rs1D, Rs2D, RdD;
+    wire [2:0]  funct3D, ImmSrcD;
+    wire [31:0] RD1D, RD2D, ImmExtD;
+    wire        RegWriteD, MemWriteD, BranchD, ALUSrcBD;
+    wire [1:0]  ResultSrcD, JumpD, ALUSrcAD, MultControlD, CRCControlD;
+    wire [2:0]  ExecSelD, BITControlD;
+    wire [3:0]  ALUControlD;
+
+    // --- Execute Stage (EX) ---
+    wire [31:0] RD1E, RD2E, PCE, PCPlus4E, ImmExtE, Predicted_PCE;
+    wire [4:0]  Rs1E, Rs2E, RdE;
+    wire [2:0]  funct3E;
+    wire        Pop_EnableE;
+    wire        RegWriteE, MemWriteE, BranchE, ALUSrcBE;
+    wire [1:0]  ResultSrcE, JumpE, ALUSrcAE, MultControlE, CRCControlE;
+    wire [2:0]  ExecSelE, BITControlE;
+    wire [3:0]  ALUControlE;
+    wire [31:0] Formatted_SrcAE, Formatted_SrcBE, SrcAE, SrcBE;
+    wire [31:0] ALU_OutE, MULT_OutE, CRC_OutE, BITMANIP_OutE, ZBC_OutE, ALUResultE_Final;
+    wire        MULT_EnE = (ExecSelE == 3'b001);
+    wire        CRC_EnE  = (ExecSelE == 3'b010);
+    wire        BIT_EnE  = (ExecSelE == 3'b011);
+    wire        ZBC_EnE  = (ExecSelE == 3'b100);
+    wire [31:0] PCTargetE;
+    wire        ZeroE;
+    wire [1:0]  PCSrcE;
+
+    // --- Memory Stage (MEM) ---
+    wire        RegWriteM, MemWriteM;
+    wire [1:0]  ResultSrcM;
+    wire [31:0] ALUResultM, WriteDataM, PCPlus4M;
+    wire [4:0]  RdM;
+    wire [2:0]  funct3M;
+    wire [3:0]  BW;
+    wire [31:0] ReadDataM_raw, ReadDataM_formatted;
+
+    // --- Writeback Stage (WB) ---
+    wire        RegWriteW;
+    wire [1:0]  ResultSrcW;
+    wire [31:0] ALUResultW, ReadDataW, PCPlus4W;
+    wire [4:0]  RdW;
+    wire [31:0] ResultW;
+
+    // =========================================================================
+    // 2. BUS PORT ASSIGNMENTS
+    // =========================================================================
+
+    assign i_addr = PCF;
+    assign i_req  = ~StallF;
+    assign InstrF = i_rdata;
+
+    assign d_addr        = ALUResultM;
+    assign d_wdata       = (funct3M[1:0] == 2'b00) ? {4{WriteDataM[7:0]}}  :
+                           (funct3M[1:0] == 2'b01) ? {2{WriteDataM[15:0]}} :
+                                                     WriteDataM;
+    assign d_we          = MemWriteM ? BW : 4'b0000;
+    assign d_req         = MemWriteM | (ResultSrcM == 2'b01);
+    assign ReadDataM_raw = d_rdata;
+
+    // =========================================================================
+    // 3. FETCH STAGE (IF)
+    // =========================================================================
+
+    MUX_Fetch_Control fetch_mux_ctrl (
+        .PCSrcE(PCSrcE),
+        .Pop_Enable(Pop_EnableF),
+        .MUX_PCSel(MUX_PCSel)
+    );
+
+    Mux_PC pc_mux (
+        .MUX_PCSel(MUX_PCSel),
+        .PCPlus4F(PCPlus4F),
+        .PCTargetE(PCTargetE),
+        .ALUResultE(ALUResultE_Final),
+        .Predicted_PC(Predicted_PCF),
+        .PC_next(PC_next)
+    );
+
+    Register_PC pc_reg (
+        .i_Clk(clk),
+        .rst_n(rst_n),
+        .StallF(StallF),
+        .PC_next(PC_next),
+        .PCF(PCF)
+    );
+
+    Adder_PCPlus4 pc_plus_4 (
+        .PCF(PCF),
+        .PCPlus4F(PCPlus4F)
+    );
+
+    Pre_Decoder pre_decoder (
+        .InstrF(InstrF),
+        .Push_Enable(Push_EnableF),
+        .Pop_Enable(Pop_EnableF)
+    );
+
+    RAS return_address_stack (
+        .i_clk        (clk),
+        .rst_n        (rst_n),
+        .Push_Enable  (Push_EnableF & ~StallF & ~FlushD),
+        .Push_Data    (PCPlus4F),
+        .Pop_Enable   (Pop_EnableF & ~StallF & ~FlushD),
+        .Predicted_PC (Predicted_PCF)
+    );
+
+    Register_IF_ID if_id_reg (
+        .i_Clk(clk),
+        .rst_n(rst_n),
+        .StallD(StallD),
+        .FlushD(FlushD),
+        .RD(InstrF),
+        .PCF(PCF),
+        .PCPlus4F(PCPlus4F),
+        .Predicted_PCF(Predicted_PCF),
+        .Pop_EnableF(Pop_EnableF),
+        .InstrD(InstrD),
+        .PCD(PCD),
+        .PCPlus4D(PCPlus4D),
+        .Predicted_PCD(Predicted_PCD),
+        .Pop_EnableD(Pop_EnableD)
+    );
+
+    // =========================================================================
+    // 4. DECODE STAGE (ID)
+    // =========================================================================
+
+    Instruction_Splitter instr_split (
+        .InstrD(InstrD),
+        .funct7(funct7D),
+        .rs2(Rs2D),
+        .rs1(Rs1D),
+        .funct3(funct3D),
+        .rd(RdD),
+        .opcode(opD),
+        .Instr()
+    );
+
+    Control_Unit ctrl_unit (
+        .op(opD),
+        .funct3(funct3D),
+        .funct7(funct7D),
+        .rs2D(Rs2D),
+        .RegWriteD(RegWriteD),
+        .ResultSrcD(ResultSrcD),
+        .MemWriteD(MemWriteD),
+        .JumpD(JumpD),
+        .BranchD(BranchD),
+        .ExecSelD(ExecSelD),
+        .BITControlD(BITControlD),
+        .MultControlD(MultControlD),
+        .CRCControlD(CRCControlD),
+        .ALUControlD(ALUControlD),
+        .ALUSrcBD(ALUSrcBD),
+        .ALUSrcAD(ALUSrcAD),
+        .ImmSrcD(ImmSrcD)
+    );
+
+    Register_File reg_file (
+        .A1(Rs1D),
+        .A2(Rs2D),
+        .A3(RdW),
+        .ResultW(ResultW),
+        .RegWriteW(RegWriteW),
+        .i_Clk(clk),
+        .rst_n(rst_n),
+        .RD1D(RD1D),
+        .RD2D(RD2D),
+        .o_debug_x4(o_debug_x4)
+    );
+
+    extend imm_extend (
+        .InstrD(InstrD[31:7]),
+        .ImmSrcD(ImmSrcD),
+        .ImmExt(ImmExtD)
+    );
+
+    Register_ID_EX id_ex_reg (
+        .i_Clk(clk),
+        .rst_n(rst_n),
+        .StallE(StallE),
+        .FlushE(FlushE),
+        .RegWriteD(RegWriteD),
+        .ResultSrcD(ResultSrcD),
+        .MemWriteD(MemWriteD),
+        .JumpD(JumpD),
+        .BranchD(BranchD),
+        .ExecSelD(ExecSelD),
+        .ALUControlD(ALUControlD),
+        .MultControlD(MultControlD),
+        .CRCControlD(CRCControlD),
+        .BITControlD(BITControlD),
+        .ALUSrcBD(ALUSrcBD),
+        .ALUSrcAD(ALUSrcAD),
+        .RD1(RD1D),
+        .RD2(RD2D),
+        .PCD(PCD),
+        .Rs1D(Rs1D),
+        .Rs2D(Rs2D),
+        .RdD(RdD),
+        .funct3D(funct3D),
+        .ImmExtD(ImmExtD),
+        .PCPlus4D(PCPlus4D),
+        .Predicted_PCD(Predicted_PCD),
+        .Pop_EnableD(Pop_EnableD),
+        // Outputs
+        .RegWriteE(RegWriteE),
+        .ResultSrcE(ResultSrcE),
+        .MemWriteE(MemWriteE),
+        .JumpE(JumpE),
+        .BranchE(BranchE),
+        .ExecSelE(ExecSelE),
+        .ALUControlE(ALUControlE),
+        .MultControlE(MultControlE),
+        .CRCControlE(CRCControlE),
+        .BITControlE(BITControlE),
+        .ALUSrcBE(ALUSrcBE),
+        .ALUSrcAE(ALUSrcAE),
+        .RD1E(RD1E),
+        .RD2E(RD2E),
+        .PCE(PCE),
+        .Rs1E(Rs1E),
+        .Rs2E(Rs2E),
+        .RdE(RdE),
+        .funct3E(funct3E),
+        .ImmExtE(ImmExtE),
+        .PCPlus4E(PCPlus4E),
+        .Predicted_PCE(Predicted_PCE),
+        .Pop_EnableE(Pop_EnableE)
+    );
+
+    // =========================================================================
+    // 5. EXECUTE STAGE (EX)
+    // =========================================================================
+
+    Mux_ForwardAE mux_fwd_a (
+        .ForwardAE(ForwardAE),
+        .RD1(RD1E),
+        .ResultW(ResultW),
+        .ALUResultM(ALUResultM),
+        .Formatted_RD1(Formatted_SrcAE)
+    );
+
+    Mux_ForwardBE mux_fwd_b (
+        .ForwardBE(ForwardBE),
+        .RD2(RD2E),
+        .ResultW(ResultW),
+        .ALUResultM(ALUResultM),
+        .Formatted_RD2(Formatted_SrcBE)
+    );
+
+    Mux_ALUSrcAE mux_alu_a (
+        .ALUSrcAE(ALUSrcAE),
+        .Formatted_SrcAE(Formatted_SrcAE),
+        .PCE(PCE),
+        .SrcAE(SrcAE)
+    );
+
+    Mux_ALUSrcBE mux_alu_b (
+        .ALUSrcBE(ALUSrcBE),
+        .Formatted_SrcBE(Formatted_SrcBE),
+        .ImmExtE(ImmExtE),
+        .SrcBE(SrcBE)
+    );
+
+    ALU main_alu (
+        .SrcAE(SrcAE),
+        .SrcBE(SrcBE),
+        .ALUControlE(ALUControlE),
+        .ALUResultE(ALU_OutE),
+        .o_Zero(ZeroE)
+    );
+
+`ifdef ENABLE_ZMMUL
+    MULT exec_mult (
+        .MULT_En(MULT_EnE),
+        .MUL_Control(MultControlE),
+        .SrcA(SrcAE),
+        .SrcB(SrcBE),
+        .MUL_Result(MULT_OutE)
+    );
+`else
+    assign MULT_OutE = 32'h00000000;
+`endif
+
+`ifdef ENABLE_XICRC
+    CRC exec_crc (
+        .CRC_En(CRC_EnE),
+        .CRC_Control(CRCControlE),
+        .SrcA(SrcAE),
+        .SrcB(SrcBE),
+        .CRC_Result(CRC_OutE)
+    );
+`else
+    assign CRC_OutE = 32'h00000000;
+`endif
+
+`ifdef ENABLE_ZBB
+    BITMANIP exec_bitmanip (
+        .BIT_En(BIT_EnE),
+        .SrcAE(SrcAE),
+        .SrcBE(SrcBE),
+        .BIT_Control(BITControlE),
+        .BIT_Result(BITMANIP_OutE)
+    );
+`else
+    assign BITMANIP_OutE = 32'h00000000;
+`endif
+
+`ifdef ENABLE_ZBC
+    ZBC exec_zbc (
+        .ZBC_En(ZBC_EnE),
+        .ZBC_Control(funct3E[1:0]),
+        .SrcA(SrcAE),
+        .SrcB(SrcBE),
+        .ZBC_Result(ZBC_OutE)
+    );
+`else
+    assign ZBC_OutE = 32'h00000000;
+`endif
+
+    Mux_ExecSelE mux_exec_sel (
+        .ExecSelE(ExecSelE),
+        .ALU(ALU_OutE),
+        .MULT(MULT_OutE),
+        .CRC(CRC_OutE),
+        .BITMANIP(BITMANIP_OutE),
+        .ZBC(ZBC_OutE),
+        .ALUResultE(ALUResultE_Final)
+    );
+
+    Adder_PC_Target pc_target_adder (
+        .ImmExtE(ImmExtE),
+        .PCE(PCE),
+        .PCTargetE(PCTargetE)
+    );
+
+    Next_PC_Logic next_pc_logic (
+        .ZeroE(ZeroE),
+        .BranchE(BranchE),
+        .JumpE(JumpE),
+        .Pop_EnableE(Pop_EnableE),
+        .Mispredict_Flag(Mispredict_Flag),
+        .PCSrcE(PCSrcE)
+    );
+
+    Branch_Monitor branch_monitor (
+        .Predicted_PCE(Predicted_PCE),
+        .ALUResultE(ALUResultE_Final),
+        .Pop_EnableE(Pop_EnableE),
+        .Mispredict_Flag(Mispredict_Flag)
+    );
+
+    Register_EX_MEM ex_mem_reg (
+        .i_Clk(clk),
+        .rst_n(rst_n),
+        .StallM(StallM),
+        .RegWriteE(RegWriteE),
+        .ResultSrcE(ResultSrcE),
+        .MemWriteE(MemWriteE),
+        .ALUResultE(ALUResultE_Final),
+        .WriteDataE(Formatted_SrcBE),
+        .RdE(RdE),
+        .funct3E(funct3E),
+        .PCPlus4E(PCPlus4E),
+        // Outputs
+        .RegWriteM(RegWriteM),
+        .ResultSrcM(ResultSrcM),
+        .MemWriteM(MemWriteM),
+        .ALUResultM(ALUResultM),
+        .WriteDataM(WriteDataM),
+        .RdM(RdM),
+        .funct3M(funct3M),
+        .PCPlus4M(PCPlus4M)
+    );
+
+    // =========================================================================
+    // 6. MEMORY STAGE (MEM)
+    // =========================================================================
+
+    LSU load_store_unit (
+        .funct3M(funct3M),
+        .ALUResultM(ALUResultM[1:0]),
+        .RD(ReadDataM_raw),
+        .BW(BW),
+        .Formatted_ReadDataM(ReadDataM_formatted)
+    );
+
+    Register_MEM_WB mem_wb_reg (
+        .i_Clk(clk),
+        .rst_n(rst_n),
+        .StallW(StallM),
+        .RegWriteM(RegWriteM),
+        .ResultSrcM(ResultSrcM),
+        .ALUResultM(ALUResultM),
+        .Formatted_RD(ReadDataM_formatted),
+        .RdM(RdM),
+        .PCPlus4M(PCPlus4M),
+        // Outputs
+        .RegWriteW(RegWriteW),
+        .ResultSrcW(ResultSrcW),
+        .ALUResultW(ALUResultW),
+        .ReadDataW(ReadDataW),
+        .RdW(RdW),
+        .PCPlus4W(PCPlus4W)
+    );
+
+    // =========================================================================
+    // 7. WRITEBACK STAGE (WB)
+    // =========================================================================
+
+    Mux_ResultSrcW mux_result_w (
+        .ResultSrcW(ResultSrcW),
+        .ALUResultW(ALUResultW),
+        .ReadDataW(ReadDataW),
+        .PCPlus4W(PCPlus4W),
+        .ResultW(ResultW)
+    );
+
+    // =========================================================================
+    // 8. HAZARD UNIT
+    // =========================================================================
+
+    Hazard_Unit hazard_unit (
+        .Rs1E(Rs1E),
+        .Rs2E(Rs2E),
+        .RdM(RdM),
+        .RdW(RdW),
+        .RegWriteM(RegWriteM),
+        .RegWriteW(RegWriteW),
+        .Mispredict_Flag(Mispredict_Flag),
+        .Rs1D(Rs1D),
+        .Rs2D(Rs2D),
+        .RdE(RdE),
+        .ResultSrcE(ResultSrcE),
+        .PCSrcE(PCSrcE),
+        .d_req(d_req),
+        .d_ready(d_ready),
+        .ForwardAE(ForwardAE),
+        .ForwardBE(ForwardBE),
+        .StallF(StallF),
+        .StallD(StallD),
+        .StallE(StallE),
+        .StallM(StallM),
+        .FlushD(FlushD),
+        .FlushE(FlushE)
+    );
+
+    assign o_mispredict_flag = Mispredict_Flag;
+
+endmodule
+========================================
+FILE: rtl/Register_EX_MEM.v
+========================================
+module Register_EX_MEM (
+    input  wire        i_Clk,
+    input  wire        rst_n,
+    input  wire        StallM,         // Freeze MEM pipeline register on D-Bus stall
+
+    // Inputs from Execute Stage
+    input  wire        RegWriteE,
+    input  wire [1:0]  ResultSrcE,
+    input  wire        MemWriteE,
+    input  wire [31:0] ALUResultE,
+    input  wire [31:0] WriteDataE,
+    input  wire [4:0]  RdE,
+    input  wire [2:0]  funct3E,
+    input  wire [31:0] PCPlus4E,
+
+    // Outputs to Memory Stage
+    output reg         RegWriteM,
+    output reg  [1:0]  ResultSrcM,
+    output reg         MemWriteM,
+    output reg  [31:0] ALUResultM,
+    output reg  [31:0] WriteDataM,
+    output reg  [4:0]  RdM,
+    output reg  [2:0]  funct3M,
+    output reg  [31:0] PCPlus4M
+);
+
+    always @(posedge i_Clk or negedge rst_n) begin
+        if (!rst_n) begin
+            // Asynchronous Reset
+            RegWriteM  <= 1'b0;
+            ResultSrcM <= 2'b00;
+            MemWriteM  <= 1'b0;
+            ALUResultM <= 32'h0;
+            WriteDataM <= 32'h0;
+            RdM        <= 5'b0;
+            funct3M    <= 3'b0;
+            PCPlus4M   <= 32'h0;
+        end else if (!StallM) begin
+            // Normal Pipeline Advance
+            RegWriteM  <= RegWriteE;
+            ResultSrcM <= ResultSrcE;
+            MemWriteM  <= MemWriteE;
+            ALUResultM <= ALUResultE;
+            WriteDataM <= WriteDataE;
+            RdM        <= RdE;
+            funct3M    <= funct3E;
+            PCPlus4M   <= PCPlus4E;
+        end
+        // When StallM == 1'b1, all output registers hold their current values
+    end
+
+endmodule
+========================================
+FILE: rtl/Register_File.v
+========================================
+module Register_File # (
+    parameter p_DATA_DMEM_SIZE = 2**12
+)(
+    input  wire [4:0]  A1,
+    input  wire [4:0]  A2,
+    input  wire [4:0]  A3,
+    input  wire [31:0] ResultW,
+    input  wire        RegWriteW,
+    input  wire        i_Clk,
+    input  wire        rst_n,
+    output wire [31:0] RD1D,
+    output wire [31:0] RD2D,
+    output wire [31:0] o_debug_x4   //add this port
+);
+
+    assign o_debug_x4 = r_Registers[4];     //to direct read of x4
+
+    localparam c_SP_Index = 2;
+    localparam c_GP_Index = 3;
+    localparam c_GP_Initial_Value = 32'h10010000;
+    localparam c_SP_Initial_Value = c_GP_Initial_Value + p_DATA_DMEM_SIZE - 4;
+
+    reg [31:0] r_Registers [0:31];
+        // Unified Positive-Edge Triggered Write (Eliminates Half-Cycle STA Path)
+    always @(posedge i_Clk or negedge rst_n) begin : proc_reg_write
+        integer i;
+        if (!rst_n) begin
+            for (i = 0; i < 32; i = i + 1) begin
+                case (i)
+                    c_SP_Index: r_Registers[i] <= c_SP_Initial_Value;
+                    c_GP_Index: r_Registers[i] <= c_GP_Initial_Value;
+                    default:    r_Registers[i] <= 32'h0;
+                endcase
+            end
+        end else begin
+            if (RegWriteW && (A3 != 5'h0)) begin
+                r_Registers[A3] <= ResultW;
+            end
+        end
+    end
+    // Asynchronous Read with Internal WB-to-ID Write-Through Bypass
+    assign RD1D = (A1 == 5'h0)              ? 32'h0   :
+                  (RegWriteW && (A3 == A1)) ? ResultW : r_Registers[A1];
+
+    assign RD2D = (A2 == 5'h0)              ? 32'h0   :
+                  (RegWriteW && (A3 == A2)) ? ResultW : r_Registers[A2];
+
+endmodule
+========================================
+FILE: rtl/Register_ID_EX.v
+========================================
+module Register_ID_EX (
+    input  wire        i_Clk,
+    input  wire        rst_n,
+    input  wire        StallE,         // Freeze EX pipeline register on D-Bus stall
+    input  wire        FlushE,
+
+    // Control Signals from Control Unit (Decode Stage)
+    input  wire        RegWriteD,
+    input  wire [1:0]  ResultSrcD,
+    input  wire        MemWriteD,
+    input  wire [1:0]  JumpD,
+    input  wire        BranchD,
+    input  wire [2:0]  ExecSelD,
+    input  wire [3:0]  ALUControlD,
+    input  wire [1:0]  MultControlD,
+    input  wire [1:0]  CRCControlD,
+    input  wire [2:0]  BITControlD,
+    input  wire        ALUSrcBD,
+    input  wire [1:0]  ALUSrcAD,
+
+    // Data and Register Fields from Decode Stage
+    input  wire [31:0] RD1,
+    input  wire [31:0] RD2,
+    input  wire [31:0] PCD,
+    input  wire [4:0]  Rs1D,
+    input  wire [4:0]  Rs2D,
+    input  wire [4:0]  RdD,
+    input  wire [2:0]  funct3D,
+    input  wire [31:0] ImmExtD,
+    input  wire [31:0] PCPlus4D,
+    input  wire [31:0] Predicted_PCD,
+    input  wire        Pop_EnableD,
+
+    // Control Signals Output (Execute Stage)
+    output reg         RegWriteE,
+    output reg  [1:0]  ResultSrcE,
+    output reg         MemWriteE,
+    output reg  [1:0]  JumpE,
+    output reg         BranchE,
+    output reg  [2:0]  ExecSelE,
+    output reg  [3:0]  ALUControlE,
+    output reg  [1:0]  MultControlE,
+    output reg  [1:0]  CRCControlE,
+    output reg  [2:0]  BITControlE,
+    output reg         ALUSrcBE,
+    output reg  [1:0]  ALUSrcAE,
+
+    // Data and Register Fields Output (Execute Stage)
+    output reg  [31:0] RD1E,
+    output reg  [31:0] RD2E,
+    output reg  [31:0] PCE,
+    output reg  [4:0]  Rs1E,
+    output reg  [4:0]  Rs2E,
+    output reg  [4:0]  RdE,
+    output reg  [2:0]  funct3E,
+    output reg  [31:0] ImmExtE,
+    output reg  [31:0] PCPlus4E,
+    output reg  [31:0] Predicted_PCE,
+    output reg         Pop_EnableE
+);
+
+    always @(posedge i_Clk or negedge rst_n) begin
+        if (!rst_n) begin
+            // Asynchronous Reset: Clear all control signals and data
+            RegWriteE     <= 1'b0;
+            ResultSrcE    <= 2'b00;
+            MemWriteE     <= 1'b0;
+            JumpE         <= 2'b00;
+            BranchE       <= 1'b0;
+            ExecSelE      <= 3'b000;
+            ALUControlE   <= 4'b0000;
+            MultControlE  <= 2'b00;
+            CRCControlE   <= 2'b00;
+            BITControlE   <= 3'b000;
+            ALUSrcBE      <= 1'b0;
+            ALUSrcAE      <= 2'b00;
+            RD1E          <= 32'h0;
+            RD2E          <= 32'h0;
+            PCE           <= 32'h0;
+            Rs1E          <= 5'b00000;
+            Rs2E          <= 5'b00000;
+            RdE           <= 5'b00000;
+            funct3E       <= 3'b000;
+            ImmExtE       <= 32'h0;
+            PCPlus4E      <= 32'h0;
+            Predicted_PCE <= 32'h0;
+            Pop_EnableE   <= 1'b0;
+        end else if (!StallE) begin
+            if (FlushE) begin
+                // Synchronous Flush / Bubble: Zero out control path and data
+                RegWriteE     <= 1'b0;
+                ResultSrcE    <= 2'b00;
+                MemWriteE     <= 1'b0;
+                JumpE         <= 2'b00;
+                BranchE       <= 1'b0;
+                ExecSelE      <= 3'b000;
+                ALUControlE   <= 4'b0000;
+                MultControlE  <= 2'b00;
+                CRCControlE   <= 2'b00;
+                BITControlE   <= 3'b000;
+                ALUSrcBE      <= 1'b0;
+                ALUSrcAE      <= 2'b00;
+                RD1E          <= 32'h0;
+                RD2E          <= 32'h0;
+                PCE           <= 32'h0;
+                Rs1E          <= 5'b00000;
+                Rs2E          <= 5'b00000;
+                RdE           <= 5'b00000;
+                funct3E       <= 3'b000;
+                ImmExtE       <= 32'h0;
+                PCPlus4E      <= 32'h0;
+                Predicted_PCE <= 32'h0;
+                Pop_EnableE   <= 1'b0;
+            end else begin
+                // Normal Pipeline Advance
+                RegWriteE     <= RegWriteD;
+                ResultSrcE    <= ResultSrcD;
+                MemWriteE     <= MemWriteD;
+                JumpE         <= JumpD;
+                BranchE       <= BranchD;
+                ExecSelE      <= ExecSelD;
+                ALUControlE   <= ALUControlD;
+                MultControlE  <= MultControlD;
+                CRCControlE   <= CRCControlD;
+                BITControlE   <= BITControlD;
+                ALUSrcBE      <= ALUSrcBD;
+                ALUSrcAE      <= ALUSrcAD;
+                RD1E          <= RD1;
+                RD2E          <= RD2;
+                PCE           <= PCD;
+                Rs1E          <= Rs1D;
+                Rs2E          <= Rs2D;
+                RdE           <= RdD;
+                funct3E       <= funct3D;
+                ImmExtE       <= ImmExtD;
+                PCPlus4E      <= PCPlus4D;
+                Predicted_PCE <= Predicted_PCD;
+                Pop_EnableE   <= Pop_EnableD;
+            end
+        end
+        // When StallE == 1'b1, all output registers hold their current values
+    end
+
+endmodule
+========================================
+FILE: rtl/Register_IF_ID.v
+========================================
+module Register_IF_ID (
+    input             i_Clk,
+    input             rst_n,
+    input             StallD,
+    input             FlushD,
+    input      [31:0] RD,
+    input      [31:0] PCF,
+    input      [31:0] PCPlus4F,
+    input      [31:0] Predicted_PCF,
+    input             Pop_EnableF,
+
+    output reg [31:0] InstrD,
+    output reg [31:0] PCD,
+    output reg [31:0] PCPlus4D,
+    output reg [31:0] Predicted_PCD,
+    output reg        Pop_EnableD     
+);
+    always @(posedge i_Clk or negedge rst_n) begin
+        if (!rst_n) begin
+            InstrD        <= 32'h0;
+            PCD           <= 32'h0;
+            PCPlus4D      <= 32'h0;
+            Predicted_PCD <= 32'h0;
+            Pop_EnableD   <= 1'b0;
+        end else if (FlushD) begin
+            InstrD        <= 32'h0;
+            PCD           <= 32'h0;
+            PCPlus4D      <= 32'h0;
+            Predicted_PCD <= 32'h0;
+            Pop_EnableD   <= 1'b0;      
+        end else if (!StallD) begin
+            InstrD        <= RD;
+            PCD           <= PCF;
+            PCPlus4D      <= PCPlus4F;
+            Predicted_PCD <= Predicted_PCF; 
+            Pop_EnableD   <= Pop_EnableF;   
+        end
+    end
+endmodule
+========================================
+FILE: rtl/Register_MEM_WB.v
+========================================
+module Register_MEM_WB(
+    input  wire        i_Clk,
+    input  wire        rst_n,
+    input  wire        StallW,       // Freezes WB stage during D-Bus wait-states
+    input  wire        RegWriteM,
+    input  wire [1:0]  ResultSrcM,
+    input  wire [31:0] ALUResultM,
+    input  wire [31:0] Formatted_RD,
+    input  wire [4:0]  RdM,
+    input  wire [31:0] PCPlus4M,
+
+    output reg         RegWriteW,
+    output reg  [1:0]  ResultSrcW,
+    output reg  [31:0] ALUResultW,
+    output reg  [31:0] ReadDataW,
+    output reg  [4:0]  RdW,
+    output reg  [31:0] PCPlus4W
+);
+    always @(posedge i_Clk or negedge rst_n) begin
+        if (!rst_n) begin
+            RegWriteW  <= 1'b0;
+            ResultSrcW <= 2'b00;
+            ALUResultW <= 32'h0;
+            ReadDataW  <= 32'h0;
+            RdW        <= 5'b0;
+            PCPlus4W   <= 32'h0;
+        end else if (!StallW) begin
+            RegWriteW  <= RegWriteM;
+            ResultSrcW <= ResultSrcM;
+            ALUResultW <= ALUResultM;
+            ReadDataW  <= Formatted_RD;   
+            RdW        <= RdM;
+            PCPlus4W   <= PCPlus4M;
+        end
+    end
+endmodule
+========================================
+FILE: rtl/Register_PC.v
+========================================
+module Register_PC (
+    input             i_Clk,
+    input             rst_n,
+    input             StallF,
+    input      [31:0] PC_next,
+    output reg [31:0] PCF
+);
+    always @(posedge i_Clk or negedge rst_n) begin
+        if (!rst_n) begin
+            PCF <= 32'h00000000;
+        end else if (!StallF) begin
+            PCF <= PC_next;
+        end
+    end
+endmodule
+========================================
+FILE: rtl/UART_TX.v
+========================================
+`timescale 1ns / 1ps
+
+module uart_tx #(
+    parameter CLK_FREQ  = 10_000_000,  // Adjust to your actual core clock (e.g., 10MHz or 50MHz)
+    parameter BAUD_RATE = 115_200
+)(
+    input  wire        clk,
+    input  wire        rst_n,
+
+    // Bus Interface
+    input  wire [31:0] d_addr,
+    input  wire [31:0] d_wdata,
+    input  wire        uart_we,
+    input  wire        uart_re,
+    output reg  [31:0] uart_rdata,
+    output wire        uart_ready,
+
+    // Physical Serial Pin to DE1-SoC USB-UART bridge
+    output reg         tx_pin
+);
+
+    localparam CLKS_PER_BIT = CLK_FREQ / BAUD_RATE;
+
+    // FSM States
+    localparam STATE_IDLE  = 2'b00;
+    localparam STATE_START = 2'b01;
+    localparam STATE_DATA  = 2'b10;
+    localparam STATE_STOP  = 2'b11;
+
+    reg [1:0]  state       = STATE_IDLE;
+    reg [15:0] clk_cnt     = 16'd0;
+    reg [2:0]  bit_idx     = 3'd0;
+    reg [7:0]  tx_shift    = 8'h00;
+
+    wire is_data_reg   = (d_addr == 32'h30000000);
+    wire is_status_reg = (d_addr == 32'h30000004);
+    wire tx_busy       = (state != STATE_IDLE);
+
+    // If writing while busy, stall the CPU. Otherwise, acknowledge immediately.
+    assign uart_ready = (uart_we && is_data_reg && tx_busy) ? 1'b0 : 1'b1;
+
+    // Bus Read Multiplexing
+    always @(*) begin
+        if (uart_re && is_status_reg) begin
+            uart_rdata = {31'b0, tx_busy}; // bit 0 = 1 if busy, 0 if ready
+        end else begin
+            uart_rdata = 32'h00000000;
+        end
+    end
+
+    // UART Transmitter State Machine
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            state    <= STATE_IDLE;
+            clk_cnt  <= 16'd0;
+            bit_idx  <= 3'd0;
+            tx_shift <= 8'h00;
+            tx_pin   <= 1'b1; // Idle high
+        end else begin
+            case (state)
+                STATE_IDLE: begin
+                    tx_pin  <= 1'b1;
+                    clk_cnt <= 16'd0;
+                    bit_idx <= 3'd0;
+                    if (uart_we && is_data_reg && !tx_busy) begin
+                        tx_shift <= d_wdata[7:0];
+                        state    <= STATE_START;
+                    end
+                end
+
+                STATE_START: begin
+                    tx_pin <= 1'b0; // Start bit = 0
+                    if (clk_cnt < CLKS_PER_BIT - 1) begin
+                        clk_cnt <= clk_cnt + 1'b1;
+                    end else begin
+                        clk_cnt <= 16'd0;
+                        state   <= STATE_DATA;
+                    end
+                end
+
+                STATE_DATA: begin
+                    tx_pin <= tx_shift[bit_idx]; // LSB first
+                    if (clk_cnt < CLKS_PER_BIT - 1) begin
+                        clk_cnt <= clk_cnt + 1'b1;
+                    end else begin
+                        clk_cnt <= 16'd0;
+                        if (bit_idx < 3'd7) begin
+                            bit_idx <= bit_idx + 1'b1;
+                        end else begin
+                            bit_idx <= 3'd0;
+                            state   <= STATE_STOP;
+                        end
+                    end
+                end
+
+                STATE_STOP: begin
+                    tx_pin <= 1'b1; // Stop bit = 1
+                    if (clk_cnt < CLKS_PER_BIT - 1) begin
+                        clk_cnt <= clk_cnt + 1'b1;
+                    end else begin
+                        clk_cnt <= 16'd0;
+                        state   <= STATE_IDLE;
+                    end
+                end
+
+                default: state <= STATE_IDLE;
+            endcase
+        end
+    end
+
+endmodule
+========================================
+FILE: rtl/ZBC.v
+========================================
+module ZBC (
+    input  wire        ZBC_En,
+    input  wire [1:0]  ZBC_Control, // funct3[1:0]: 01=clmul, 10=clmulr, 11=clmulh
+    input  wire [31:0] SrcA,
+    input  wire [31:0] SrcB,
+    output reg  [31:0] ZBC_Result
+);
+
+    wire [31:0] op_a = ZBC_En ? SrcA : 32'h00000000;
+    wire [31:0] op_b = ZBC_En ? SrcB : 32'h00000000;
+
+    reg [63:0] clmul_prod;
+
+    always @(*) begin : proc_zbc
+        integer i;
+        clmul_prod = 64'h00000000_00000000;
+        for (i = 0; i < 32; i = i + 1) begin
+            if (op_b[i]) begin
+                clmul_prod = clmul_prod ^ ({32'h00000000, op_a} << i);
+            end
+        end
+
+        if (!ZBC_En) begin
+            ZBC_Result = 32'h00000000;
+        end else begin
+            case (ZBC_Control)
+                2'b01:   ZBC_Result = clmul_prod[31:0];  // clmul
+                2'b10:   ZBC_Result = clmul_prod[62:31]; // clmulr
+                2'b11:   ZBC_Result = clmul_prod[63:32]; // clmulh
+                default: ZBC_Result = 32'h00000000;
+            endcase
+        end
+    end
+
+endmodule
+========================================
+FILE: syn/synth_riscv.tcl
+========================================
+# ====================================================================
+# Synopsys Design Compiler Synthesis & PPA Script (Phase 1 Sweeps)
+# Usage:
+#   ISA_CFG=xicrc SYN_STRAT=both dc_shell -f synth_riscv.tcl
+#   ISA_CFG  : rv32i | zmmul | zbb | xicrc_noiso | xicrc | zbc
+#   SYN_STRAT: default | retime | gate_clock | both
+# ====================================================================
+
+set ISA_CFG   [expr {[info exists ::env(ISA_CFG)]   ? $::env(ISA_CFG)   : "xicrc"}]
+set SYN_STRAT [expr {[info exists ::env(SYN_STRAT)] ? $::env(SYN_STRAT) : "both"}]
+
+switch -- $ISA_CFG {
+    "rv32i"       { set VERILOG_DEFINES [list CUSTOM_ISA_CONFIG] }
+    "zmmul"       { set VERILOG_DEFINES [list CUSTOM_ISA_CONFIG ENABLE_ZMMUL] }
+    "zbb"         { set VERILOG_DEFINES [list CUSTOM_ISA_CONFIG ENABLE_ZMMUL ENABLE_ZBB] }
+    "xicrc_noiso" { set VERILOG_DEFINES [list CUSTOM_ISA_CONFIG ENABLE_ZMMUL ENABLE_ZBB ENABLE_XICRC] }
+    "xicrc"       { set VERILOG_DEFINES [list CUSTOM_ISA_CONFIG ENABLE_ZMMUL ENABLE_ZBB ENABLE_XICRC ENABLE_CRC_ISO] }
+    "zbc"         { set VERILOG_DEFINES [list CUSTOM_ISA_CONFIG ENABLE_ZMMUL ENABLE_ZBB ENABLE_ZBC] }
+    default       { error "Unknown ISA_CFG: $ISA_CFG" }
+}
+
+# --------------------------------------------------------------------
+# 1. Setup Standard Cell Libraries
+# --------------------------------------------------------------------
+set PDK_PATH "/home/guest/Desktop/DC/SAED14_EDK"
+
+set HVT_LIB "${PDK_PATH}/SAED14nm_EDK_STD_HVT/liberty/nldm/base/saed14hvt_base_ss0p72v125c.db"
+set RVT_LIB "${PDK_PATH}/SAED14nm_EDK_STD_RVT/liberty/nldm/base/saed14rvt_base_ss0p72v125c.db"
+set LVT_LIB "${PDK_PATH}/SAED14nm_EDK_STD_LVT/liberty/nldm/base/saed14lvt_base_ss0p72v125c.db"
+set CG_LIB  "${PDK_PATH}/SAED14nm_EDK_STD_HVT/liberty/nldm/cg/saed14hvt_cg_ss0p72v125c.db"
+
+set target_library [list $HVT_LIB $RVT_LIB $LVT_LIB $CG_LIB]
+set link_library   [list * $target_library]
+set symbol_library ""
+
+# ------------------------------------------------------------------------------
+# 2. Design Hierarchy & RTL Ingestion
+# ------------------------------------------------------------------------------
+set TOP_MODULE "RISCV_Core"
+set RTL_DIR "../rtl"
+lappend search_path $RTL_DIR
+
+set RTL_FILES [list \
+    ${RTL_DIR}/Adder_PCPlus4.v \
+    ${RTL_DIR}/Adder_PC_Target.v \
+    ${RTL_DIR}/ALU.v \
+    ${RTL_DIR}/BITMANIP.v \
+    ${RTL_DIR}/Branch_Monitor.v \
+    ${RTL_DIR}/Control_Unit.v \
+    ${RTL_DIR}/CRC.v \
+    ${RTL_DIR}/Extend.v \
+    ${RTL_DIR}/Hazard_Unit.v \
+    ${RTL_DIR}/Instruction_Splitter.v \
+    ${RTL_DIR}/LSU.v \
+    ${RTL_DIR}/MULT.v \
+    ${RTL_DIR}/MUX_Fetch_Control.v \
+    ${RTL_DIR}/Mux_ALUSrcAE.v \
+    ${RTL_DIR}/Mux_ALUSrcBE.v \
+    ${RTL_DIR}/Mux_ExecSelE.v \
+    ${RTL_DIR}/Mux_ForwardAE.v \
+    ${RTL_DIR}/Mux_ForwardBE.v \
+    ${RTL_DIR}/Mux_PC.v \
+    ${RTL_DIR}/Mux_ResultSrcW.v \
+    ${RTL_DIR}/Next_PC_Logic.v \
+    ${RTL_DIR}/Pre_Decoder.v \
+    ${RTL_DIR}/RAS.v \
+    ${RTL_DIR}/Register_EX_MEM.v \
+    ${RTL_DIR}/Register_File.v \
+    ${RTL_DIR}/Register_ID_EX.v \
+    ${RTL_DIR}/Register_IF_ID.v \
+    ${RTL_DIR}/Register_MEM_WB.v \
+    ${RTL_DIR}/Register_PC.v \
+    ${RTL_DIR}/ZBC.v \
+    ${RTL_DIR}/RISCV_Core.v \
+]
+
+set RUN_DIR "./runs/${ISA_CFG}_${SYN_STRAT}"
+set RPT_DIR "${RUN_DIR}/reports"
+set OUT_DIR "${RUN_DIR}/output"
+file mkdir $RPT_DIR
+file mkdir $OUT_DIR
+
+analyze -format verilog -define $VERILOG_DEFINES $RTL_FILES
+elaborate $TOP_MODULE -library WORK
+current_design $TOP_MODULE
+link
+
+check_design > ${RPT_DIR}/pre_check_design.rpt
+
+# ------------------------------------------------------------------------------
+# 3. Timing and Operating Constraints (SDC)
+# ------------------------------------------------------------------------------
+create_clock -name "clk" -period 2.0 [get_ports clk]
+set_clock_uncertainty 0.15 [get_clocks clk]
+set_clock_transition  0.05 [get_clocks clk]
+
+set_max_transition  0.15 [current_design]
+set_max_capacitance 0.10 [current_design]
+set_max_fanout      30   [current_design]
+
+set SYNC_INPUTS [remove_from_collection [all_inputs] [get_ports {clk rst_n}]]
+set_driving_cell -lib_cell SAEDRVT14_BUF_4 -pin X $SYNC_INPUTS
+
+set BUS_OUTPUTS [remove_from_collection [all_outputs] [get_ports {o_debug_x4 o_mispredict_flag}]]
+set_load [expr {[load_of saed14rvt_base_ss0p72v125c/SAEDRVT14_ND2_1/A1] * 2}] $BUS_OUTPUTS
+
+set_input_delay  -clock clk 0.5 [get_ports {i_rdata d_rdata d_ready}]
+set_output_delay -clock clk 0.5 [get_ports {i_addr i_req d_addr d_wdata d_we d_req}]
+
+set_false_path -from [get_ports rst_n]
+set_false_path -to   [get_ports {o_debug_x4 o_mispredict_flag}]
+
+set_max_area 0
+catch {set_max_leakage_power 0}
+
+check_timing > ${RPT_DIR}/pre_check_timing.rpt
+
+# ------------------------------------------------------------------------------
+# 4. Synthesize & Optimize Logic (4-Way Decoupled Strategy)
+# ------------------------------------------------------------------------------
+set_dynamic_optimization true
+set_leakage_optimization true
+
+switch -- $SYN_STRAT {
+    "default"    { compile_ultra }
+    "retime"     { compile_ultra -retime }
+    "gate_clock" { compile_ultra -gate_clock }
+    "both"       { compile_ultra -retime -gate_clock }
+    default      { error "Unknown SYN_STRAT: $SYN_STRAT" }
+}
+
+# ------------------------------------------------------------------------------
+# 5. Baseline Toggle Power Estimate (Step 5 uses Mapped-Netlist SAIF)
+# ------------------------------------------------------------------------------
+catch {set_operating_conditions -analysis_type single [get_operating_conditions]}
+set_switching_activity -static_probability 1.0 -toggle_rate 0.0 [get_ports rst_n]
+set_switching_activity -static_probability 0.5 -toggle_rate 2.0 -base_clock clk [get_ports clk]
+set_switching_activity -static_probability 0.5 -toggle_rate 0.2 -base_clock clk [get_ports {i_rdata d_rdata d_ready}]
+catch {set_power_prediction true}
+
+# ------------------------------------------------------------------------------
+# 6. Extract PPA & Reference Gate Audit Reports
+# ------------------------------------------------------------------------------
+report_timing -delay max -max_paths 10 -significant_digits 3 > ${RPT_DIR}/timing_setup.rpt
+report_timing -delay min -max_paths 10 -significant_digits 3 > ${RPT_DIR}/timing_hold.rpt
+report_area -hierarchy > ${RPT_DIR}/area.rpt
+report_power -analysis_effort high -hierarchy > ${RPT_DIR}/power_hierarchy.rpt
+report_power -analysis_effort high -verbose   > ${RPT_DIR}/power_detailed.rpt
+report_qor > ${RPT_DIR}/qor.rpt
+report_constraint -all_violators > ${RPT_DIR}/violators.rpt
+report_threshold_voltage_group > ${RPT_DIR}/vth_distribution.rpt
+
+set nand2_cell [get_lib_cells saed14rvt_base_ss0p72v125c/SAEDRVT14_ND2_1]
+set nand2_area [get_attribute $nand2_cell area]
+set fp [open "${RPT_DIR}/kge_audit.rpt" "w"]
+puts $fp "ISA_CFG          : $ISA_CFG"
+puts $fp "SYN_STRAT        : $SYN_STRAT"
+puts $fp "VERILOG_DEFINES  : $VERILOG_DEFINES"
+puts $fp "Reference Gate   : saed14rvt_base_ss0p72v125c/SAEDRVT14_ND2_1"
+puts $fp "NAND2X1 Area     : $nand2_area um^2"
+close $fp
+
+# ------------------------------------------------------------------------------
+# 7. Export .ddc (for Step 5 SAIF Power), Gate-Level Netlist & SDC
+# ------------------------------------------------------------------------------
+write_file -format ddc     -hierarchy -output ${OUT_DIR}/${TOP_MODULE}_synth.ddc
+write_file -format verilog -hierarchy -output ${OUT_DIR}/${TOP_MODULE}_synth.v
+write_sdc  -nosplit -version 2.0              ${OUT_DIR}/${TOP_MODULE}.sdc
+
+puts "=========================================================================="
+puts "  Done: ${ISA_CFG} / ${SYN_STRAT} -> ${RUN_DIR}"
+puts "=========================================================================="
+========================================
+FILE: tb/tb_CRC.v
+========================================
+`timescale 1ns/1ps
+
+module tb_CRC();
+    reg        CRC_En;
+    reg [1:0]  CRC_Control;
+    reg [31:0] SrcA;
+    reg [31:0] SrcB;
+    wire [31:0] CRC_Result;
+
+    integer error_count = 0;
+
+    CRC uut (
+        .CRC_En(CRC_En),
+        .CRC_Control(CRC_Control),
+        .SrcA(SrcA),
+        .SrcB(SrcB),
+        .CRC_Result(CRC_Result)
+    );
+
+    task CRCtest;
+        input [239:0] test_CRC;
+        input         in_en;
+        input [1:0]   in_ctrl;
+        input [31:0]  in_A;
+        input [31:0]  in_B;
+        input [31:0]  exp_result;
+        begin
+            CRC_En      = in_en;
+            CRC_Control = in_ctrl;
+            SrcA        = in_A;
+            SrcB        = in_B;
+            #10;
+            if (CRC_Result === exp_result) begin
+                $display("%-22s | [PASS] Result = %h", test_CRC, CRC_Result);
+            end else begin
+                $display("%-22s | [FAIL] Actual = %h | Expected = %h", test_CRC, CRC_Result, exp_result);
+                error_count = error_count + 1;
+            end
+        end
+    endtask
+
+    initial begin
+        $dumpfile("build/crc_waveform.vcd");
+        $dumpvars(0, tb_CRC);
+
+        CRCtest("CRC8 (En=1)",           1'b1, 2'b00, 32'h00000001, 32'h00000000, 32'h00000007);
+        CRCtest("CRC16 (En=1)",          1'b1, 2'b01, 32'h00000001, 32'h00000000, 32'h00008005);
+        CRCtest("CRC32 (En=1)",          1'b1, 2'b10, 32'h00000001, 32'h00000000, 32'h04C11DB7);
+        CRCtest("Default 2'b11 (En=1)",  1'b1, 2'b11, 32'h00000001, 32'h00000000, 32'h00000000);
+        CRCtest("CRC32 Isolated (En=0)", 1'b0, 2'b10, 32'hDEADBEEF, 32'h12345678, 32'h00000000);
+        CRCtest("CRC16 Isolated (En=0)", 1'b0, 2'b01, 32'hDEADBEEF, 32'h12345678, 32'h00000000);
+
+        if (error_count == 0)
+            $display("ALL CRC TESTS PASSED!");
+        else
+            $display("CRC SIMULATION FAILED: %0d mismatches", error_count);
+        $finish;
+    end
+endmodule
+========================================
+FILE: tb/tb_RISCV_Core.v
+========================================
+`timescale 1ns / 1ps
+
+module tb_RISCV_Core();
+
+    reg clk;
+    reg rst_n;
+
+    // ==========================================
+    // 1. Bus Interconnect Wires
+    // ==========================================
+    // Instruction Bus (Core <-> IMEM)
+    wire [31:0] i_addr;
+    wire        i_req;
+    wire [31:0] i_rdata;
+
+    // Data Bus Master (Core <-> Address Decoder)
+    wire [31:0] d_addr;
+    wire [31:0] d_wdata;
+    wire [3:0]  d_we;
+    wire        d_req;
+    wire [31:0] d_rdata;
+    wire        d_ready;
+
+    // Core Diagnostic / Debug Ports
+    wire        core_mispredict;
+    wire [31:0] core_x4;
+
+    // Slave 0: Data Memory (Address Decoder <-> DMEM)
+    wire        dmem_we;
+    wire        dmem_oe;
+    wire [31:0] dmem_rdata;
+
+    // Slave 1: UART Controller (Address Decoder <-> UART_TX)
+    wire        uart_we;
+    wire        uart_re;
+    wire [31:0] uart_rdata;
+    wire        uart_ready;
+    wire        uart_tx_pin;
+
+    // ==========================================
+    // 2. Pure Core Instantiation (DUT)
+    // ==========================================
+    RISCV_Core dut (
+        .clk               (clk),
+        .rst_n             (rst_n),
+        .i_addr            (i_addr),
+        .i_req             (i_req),
+        .i_rdata           (i_rdata),
+        .d_addr            (d_addr),
+        .d_wdata           (d_wdata),
+        .d_we              (d_we),
+        .d_req             (d_req),
+        .d_rdata           (d_rdata),
+        .d_ready           (d_ready),
+        .o_mispredict_flag (core_mispredict), // Debug port
+        .o_debug_x4        (core_x4)          // Debug port: register x4 status
+    );
+
+    // ==========================================
+    // 3. Instruction Memory (ROM)
+    // ==========================================
+    IMEM instruction_memory (
+        .A  (i_addr),
+        .RD (i_rdata),
+        .OE (i_req)
+    );
+
+    // ==========================================
+    // 4. Address Decoder & Bus Interconnect
+    // ==========================================
+    address_decoder addr_dec (
+        .clk        (clk),
+        .rst_n      (rst_n),
+        // Master Interface (From Core)
+        .d_addr     (d_addr),
+        .d_wdata    (d_wdata),
+        .d_we       (d_we),
+        .d_req      (d_req),
+        .d_rdata    (d_rdata),
+        .d_ready    (d_ready),
+
+        // Slave 0: DMEM Interface
+        .dmem_we    (dmem_we),
+        .dmem_oe    (dmem_oe),
+        .dmem_rdata (dmem_rdata),
+
+        // Slave 1: UART Interface
+        .uart_we    (uart_we),
+        .uart_re    (uart_re),
+        .uart_rdata (uart_rdata),
+        .uart_ready (uart_ready)
+    );
+
+    // ==========================================
+    // 5. Data Memory (RAM)
+    // ==========================================
+    DMEM data_memory (
+        .i_Clk (clk),
+        .WE    (dmem_we),
+        .OE    (dmem_oe),
+        .BW    (d_we),
+        .A     (d_addr),
+        .WD    (d_wdata),
+        .RD    (dmem_rdata)
+    );
+
+    // ==========================================
+    // 6. UART Transmitter Peripheral
+    // ==========================================
+    uart_tx #(
+        .CLK_FREQ  (100_000_000), // Match 100MHz testbench clock
+        .BAUD_RATE (10_000_000)   // Accelerated baud for fast simulation
+    ) u_uart (
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .d_addr     (d_addr),
+        .d_wdata    (d_wdata),
+        .uart_we    (uart_we),
+        .uart_re    (uart_re),
+        .uart_rdata (uart_rdata),
+        .uart_ready (uart_ready),
+        .tx_pin     (uart_tx_pin)
+    );
+
+    // ==========================================
+    // 7. Clock Generation (100MHz -> 10ns period)
+    // ==========================================
+    initial begin
+        clk = 0;
+        forever #5 clk = ~clk;
+    end
+
+    // ==========================================
+    // 8. Simulation Flow Control
+    // ==========================================
+    initial begin
+        $dumpfile("build/core_waveform.vcd");
+        $dumpvars(0, tb_RISCV_Core);
+
+        // Active-low asynchronous reset pulse
+        rst_n = 1'b0;
+        #20; 
+        rst_n = 1'b1;
+        
+        $display("=========================================================");
+        $display(" 🚀 RISC-V EXTENDED VERIFICATION (BUGS 1, 2 & 4 AUDIT)");
+        $display("=========================================================");
+
+        #300000; 
+        
+        $display("=========================================================");
+        $display(" 🛑 SIMULATION TIMEOUT REACHED (TEST FAILED / STALLED)");
+        $display(" Last PC Executed: 0x%08h | Status Register x4: 0x%08h", dut.PCE, core_x4);
+        $display("=========================================================");
+        $finish;
+    end
+
+    // ==========================================
+    // 9. UART Output Console Sniffer (Live Stream)
+    // ==========================================
+    always @(posedge clk) begin
+        if (rst_n && uart_we && (d_addr == 32'h30000000) && uart_ready) begin
+            if (d_wdata[7:0] == 8'h0A) begin
+                $display(" 📡 [UART BUS TX] Captured Character: '\\n' (Hex: 0x0a)");
+            end else begin
+                $display(" 📡 [UART BUS TX] Captured Character: '%c' (Hex: 0x%02h)", d_wdata[7:0], d_wdata[7:0]);
+            end
+        end
+    end
+
+    // ==========================================
+    // 10. Execution Monitoring & Kill-Switches
+    // ==========================================
+    reg [31:0] last_pc = 32'hFFFFFFFF; 
+    reg [63:0] saved_mispredict_time = 0; 
+    
+    always @(posedge clk) begin
+        // Live Instruction Trace
+        if (rst_n && (dut.PCF !== last_pc)) begin
+            $display("Time: %0t | PC: 0x%h | Instr: 0x%h", $time, dut.PCF, dut.InstrF);
+            last_pc <= dut.PCF;
+        end
+
+        // Track Speculative Recovery Events
+        if (core_mispredict && saved_mispredict_time == 0) begin
+            saved_mispredict_time <= $time;
+        end
+
+        // ---------------------------------------------------------------------
+        // PASS KILL-SWITCH: Final infinite loop at 0x00000378
+        // ---------------------------------------------------------------------
+        if (dut.PCE == 32'h00000378) begin
+            $display("=========================================================");
+            $display(" ✅ ALL TESTS PASSED!");
+            $display(" 🏁 Core successfully passed all 14 test suites:");
+            $display("    - Standard RV32I Base ALU, Shifts, Branches, Memory");
+            $display("    - Custom Extensions: Zmmul, Xicrc, Zbb");
+            $display("    - Bug 1 Audit: No shift hijacking on slli/srli");
+            $display("    - Bug 2 Audit: No false stalls or corruption on x0");
+            $display("    - Bug 4 Audit: RAS stack push gating under pipeline stalls");
+            $display("    - SoC Interconnect: UART flow control & bus arbitration");
+            $display(" Status Register x4 = 0x%08h", core_x4);
+            if (saved_mispredict_time > 0) begin
+                $display(" 💡 [%0t] RAS Recovery Event verified natively.", saved_mispredict_time);
+            end
+            $display("=========================================================");
+            #2000; // Allow remaining UART frame to finish transmitting
+            $finish;
+        end
+
+        // ---------------------------------------------------------------------
+        // FAIL KILL-SWITCHES: Divergence to any fail trap
+        // ---------------------------------------------------------------------
+        else if (dut.PCE == 32'h00000358) begin
+            $display("=========================================================");
+            $display(" ❌ TEST FAILED!");
+            $display(" 🚨 Firmware diverted to FAIL_TRAP at PC: 0x%08h", dut.PCE);
+            $display(" 🚨 Error Code Register x4: 0x%08h", core_x4);
+            $display("=========================================================");
+            #20;
+            $finish;
+        end
+    end
+
+endmodule
