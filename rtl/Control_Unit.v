@@ -1,3 +1,5 @@
+`include "core_config.vh"
+
 module Control_Unit (
     input       [6:0]   op,
     input       [2:0]   funct3,
@@ -10,7 +12,7 @@ module Control_Unit (
     output reg  [1:0]   JumpD,
     output reg          BranchD,
 
-    output reg  [1:0]   ExecSelD,
+    output reg  [2:0]   ExecSelD,
     output reg  [2:0]   BITControlD,
     output reg  [1:0]   MultControlD,
     output reg  [1:0]   CRCControlD,
@@ -28,7 +30,7 @@ module Control_Unit (
         JumpD        = 2'b00;
         BranchD      = 1'b0;
 
-        ExecSelD     = 2'b00;
+        ExecSelD     = 3'b000;
         BITControlD  = 3'b000;   // <--- Fixed: prevents 3-bit latch inference
         MultControlD = 2'b00;
         CRCControlD  = 2'b00;
@@ -46,34 +48,70 @@ module Control_Unit (
                 ImmSrcD     = 3'b000;
 
                if (op == 7'b0010011) begin
+`ifdef ENABLE_ZBB
                     case ({funct7, funct3, rs2D})
                         {7'b0110000, 3'b001, 5'b00000}: begin // clz
-                            ExecSelD    = 2'b11;
+                            ExecSelD    = 3'b011;
                             BITControlD = 3'b000;
                         end
+                        {7'b0110000, 3'b001, 5'b00001}: begin // ctz
+                            ExecSelD    = 3'b011;
+                            BITControlD = 3'b101;
+                        end
                         {7'b0110000, 3'b001, 5'b00010}: begin // cpop
-                            ExecSelD    = 2'b11;
+                            ExecSelD    = 3'b011;
                             BITControlD = 3'b001;
                         end
                         {7'b0110100, 3'b101, 5'b11000}: begin // rev8
-                            ExecSelD    = 2'b11;
+                            ExecSelD    = 3'b011;
                             BITControlD = 3'b010;
                         end
                         default: ; // Preserves standard slli, srli, srai
                     endcase
+`endif
                 end else begin
                     case (funct7)
+`ifdef ENABLE_ZBB
                         7'b0110000: begin
-                            ExecSelD     = 2'b11;
-                            BITControlD  = (funct3 == 3'b001) ? 3'b011 : 3'b100;
+                            if (funct3 == 3'b001 || funct3 == 3'b101) begin
+                                ExecSelD     = 3'b011;
+                                BITControlD  = (funct3 == 3'b001) ? 3'b011 : 3'b100;
+                            end
                         end
+`endif
+`ifdef ENABLE_ZMMUL      
                         7'b0000001: begin
-                            ExecSelD     = 2'b01;
-                            MultControlD = funct3[1:0];
+                            if (funct3[2] == 1'b0) begin //MUL/MLH/MULHSU/MULHU only
+                                ExecSelD     = 3'b001;
+                                MultControlD = funct3[1:0];
+                            end
                         end
+`endif
+`ifdef ENABLE_XICRC
                         7'b1000000: begin
-                            ExecSelD     = 2'b10;
+                            ExecSelD     = 3'b010;
                             CRCControlD  = funct3[1:0];
+                        end
+`endif
+                        7'b0000101: begin
+                            case (funct3)
+`ifdef ENABLE_ZBC
+                                3'b001, 3'b010, 3'b011: begin
+                                    ExecSelD = 3'b100;  // clmul / clmulr / clmulh
+                                end
+`endif
+`ifdef ENABLE_ZBB
+                                3'b100: begin // min (signed)
+                                    ExecSelD    = 3'b011;
+                                    BITControlD = 3'b110;
+                                end
+                                3'b110: begin // max (signed)
+                                    ExecSelD    = 3'b011;
+                                    BITControlD = 3'b111;
+                                end
+`endif
+                                default: ;
+                            endcase
                         end
                         default: ;
                     endcase

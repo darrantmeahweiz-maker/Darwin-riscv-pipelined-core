@@ -1,4 +1,5 @@
 `timescale 1ns / 1ps
+`include "core_config.vh"
 
 module RISCV_Core (
     input  wire        clk,
@@ -51,9 +52,15 @@ module RISCV_Core (
     wire [2:0]  funct3D, ImmSrcD;
     wire [31:0] RD1D, RD2D, ImmExtD;
     wire        RegWriteD, MemWriteD, BranchD, ALUSrcBD;
-    wire [1:0]  ResultSrcD, JumpD, ExecSelD, ALUSrcAD, MultControlD, CRCControlD;
-    wire [2:0]  BITControlD;
+    wire [1:0]  ResultSrcD, JumpD, ALUSrcAD, MultControlD, CRCControlD;
+    wire [2:0]  ExecSelD, BITControlD;
     wire [3:0]  ALUControlD;
+
+    // Low-power RF read-port gating: only R-type, Store, and Branch read rs2
+    wire        uses_rs2D  = (opD == 7'b0110011) || // R-type (RV32I/Zmmul/Zbb/Zbc/Xicrc)
+                             (opD == 7'b0100011) || // Store  (sb/sh/sw)
+                             (opD == 7'b1100011);   // Branch (beq/bne/blt/bge/bltu/bgeu)
+    wire [4:0]  Rs2D_gated = uses_rs2D ? Rs2D : 5'd0;
 
     // --- Execute Stage (EX) ---
     wire [31:0] RD1E, RD2E, PCE, PCPlus4E, ImmExtE, Predicted_PCE;
@@ -61,11 +68,15 @@ module RISCV_Core (
     wire [2:0]  funct3E;
     wire        Pop_EnableE;
     wire        RegWriteE, MemWriteE, BranchE, ALUSrcBE;
-    wire [1:0]  ResultSrcE, JumpE, ExecSelE, ALUSrcAE, MultControlE, CRCControlE;
-    wire [2:0]  BITControlE;
+    wire [1:0]  ResultSrcE, JumpE, ALUSrcAE, MultControlE, CRCControlE;
+    wire [2:0]  ExecSelE, BITControlE;
     wire [3:0]  ALUControlE;
     wire [31:0] Formatted_SrcAE, Formatted_SrcBE, SrcAE, SrcBE;
-    wire [31:0] ALU_OutE, MULT_OutE, CRC_OutE, BITMANIP_OutE, ALUResultE_Final;
+    wire [31:0] ALU_OutE, MULT_OutE, CRC_OutE, BITMANIP_OutE, ZBC_OutE, ALUResultE_Final;
+    wire        MULT_EnE = (ExecSelE == 3'b001);
+    wire        CRC_EnE  = (ExecSelE == 3'b010);
+    wire        BIT_EnE  = (ExecSelE == 3'b011);
+    wire        ZBC_EnE  = (ExecSelE == 3'b100);
     wire [31:0] PCTargetE;
     wire        ZeroE;
     wire [1:0]  PCSrcE;
@@ -90,20 +101,17 @@ module RISCV_Core (
     // 2. BUS PORT ASSIGNMENTS
     // =========================================================================
 
-    // Instruction Bus Hookup
     assign i_addr = PCF;
     assign i_req  = ~StallF;
     assign InstrF = i_rdata;
 
-    // Data Bus Hookup
-    // Data Bus Hookup
- assign d_addr        = ALUResultM;
- assign d_wdata       = (funct3M[1:0] == 2'b00) ? {4{WriteDataM[7:0]}}  :
-                        (funct3M[1:0] == 2'b01) ? {2{WriteDataM[15:0]}} :
-                                                  WriteDataM;
- assign d_we          = MemWriteM ? BW : 4'b0000;
- assign d_req         = MemWriteM | (ResultSrcM == 2'b01); // Store OR Load
- assign ReadDataM_raw = d_rdata;
+    assign d_addr        = ALUResultM;
+    assign d_wdata       = (funct3M[1:0] == 2'b00) ? {4{WriteDataM[7:0]}}  :
+                           (funct3M[1:0] == 2'b01) ? {2{WriteDataM[15:0]}} :
+                                                     WriteDataM;
+    assign d_we          = MemWriteM ? BW : 4'b0000;
+    assign d_req         = MemWriteM | (ResultSrcM == 2'b01);
+    assign ReadDataM_raw = d_rdata;
 
     // =========================================================================
     // 3. FETCH STAGE (IF)
@@ -146,11 +154,11 @@ module RISCV_Core (
     RAS return_address_stack (
         .i_clk        (clk),
         .rst_n        (rst_n),
-        .Push_Enable  (Push_EnableF & ~StallF & ~FlushD), // Gated: only push valid non-flushed fetch
+        .Push_Enable  (Push_EnableF & ~StallF & ~FlushD),
         .Push_Data    (PCPlus4F),
-        .Pop_Enable   (Pop_EnableF & ~StallF & ~FlushD),  // Gated: only pop valid non-flushed fetch
+        .Pop_Enable   (Pop_EnableF & ~StallF & ~FlushD),
         .Predicted_PC (Predicted_PCF)
- );
+    );
 
     Register_IF_ID if_id_reg (
         .i_Clk(clk),
@@ -184,6 +192,7 @@ module RISCV_Core (
         .Instr()
     );
 
+    // Raw Rs2D stays connected here for Zbb OP-IMM sub-opcodes (clz/ctz/cpop/rev8)
     Control_Unit ctrl_unit (
         .op(opD),
         .funct3(funct3D),
@@ -206,7 +215,7 @@ module RISCV_Core (
 
     Register_File reg_file (
         .A1(Rs1D),
-        .A2(Rs2D),
+        .A2(Rs2D_gated),
         .A3(RdW),
         .ResultW(ResultW),
         .RegWriteW(RegWriteW),
@@ -226,7 +235,7 @@ module RISCV_Core (
     Register_ID_EX id_ex_reg (
         .i_Clk(clk),
         .rst_n(rst_n),
-        .StallE(StallE),                 // Fixed case-sensitivity typo
+        .StallE(StallE),
         .FlushE(FlushE),
         .RegWriteD(RegWriteD),
         .ResultSrcD(ResultSrcD),
@@ -244,7 +253,7 @@ module RISCV_Core (
         .RD2(RD2D),
         .PCD(PCD),
         .Rs1D(Rs1D),
-        .Rs2D(Rs2D),
+        .Rs2D(Rs2D_gated),
         .RdD(RdD),
         .funct3D(funct3D),
         .ImmExtD(ImmExtD),
@@ -319,26 +328,53 @@ module RISCV_Core (
         .o_Zero(ZeroE)
     );
 
+`ifdef ENABLE_ZMMUL
     MULT exec_mult (
+        .MULT_En(MULT_EnE),
         .MUL_Control(MultControlE),
         .SrcA(SrcAE),
         .SrcB(SrcBE),
         .MUL_Result(MULT_OutE)
     );
+`else
+    assign MULT_OutE = 32'h00000000;
+`endif
 
+`ifdef ENABLE_XICRC
     CRC exec_crc (
+        .CRC_En(CRC_EnE),
         .CRC_Control(CRCControlE),
         .SrcA(SrcAE),
         .SrcB(SrcBE),
         .CRC_Result(CRC_OutE)
     );
+`else
+    assign CRC_OutE = 32'h00000000;
+`endif
 
+`ifdef ENABLE_ZBB
     BITMANIP exec_bitmanip (
+        .BIT_En(BIT_EnE),
         .SrcAE(SrcAE),
         .SrcBE(SrcBE),
         .BIT_Control(BITControlE),
         .BIT_Result(BITMANIP_OutE)
     );
+`else
+    assign BITMANIP_OutE = 32'h00000000;
+`endif
+
+`ifdef ENABLE_ZBC
+    ZBC exec_zbc (
+        .ZBC_En(ZBC_EnE),
+        .ZBC_Control(funct3E[1:0]),
+        .SrcA(SrcAE),
+        .SrcB(SrcBE),
+        .ZBC_Result(ZBC_OutE)
+    );
+`else
+    assign ZBC_OutE = 32'h00000000;
+`endif
 
     Mux_ExecSelE mux_exec_sel (
         .ExecSelE(ExecSelE),
@@ -346,6 +382,7 @@ module RISCV_Core (
         .MULT(MULT_OutE),
         .CRC(CRC_OutE),
         .BITMANIP(BITMANIP_OutE),
+        .ZBC(ZBC_OutE),
         .ALUResultE(ALUResultE_Final)
     );
 
@@ -434,7 +471,7 @@ module RISCV_Core (
         .ALUResultW(ALUResultW),
         .ReadDataW(ReadDataW),
         .PCPlus4W(PCPlus4W),
-        .ResultW(ResultW)      
+        .ResultW(ResultW)
     );
 
     // =========================================================================
@@ -450,7 +487,7 @@ module RISCV_Core (
         .RegWriteW(RegWriteW),
         .Mispredict_Flag(Mispredict_Flag),
         .Rs1D(Rs1D),
-        .Rs2D(Rs2D),
+        .Rs2D(Rs2D_gated),
         .RdE(RdE),
         .ResultSrcE(ResultSrcE),
         .PCSrcE(PCSrcE),

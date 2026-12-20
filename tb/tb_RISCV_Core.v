@@ -187,12 +187,12 @@ module tb_RISCV_Core();
         end
 
         // ---------------------------------------------------------------------
-        // PASS KILL-SWITCH: Final infinite loop at 0x00000378
+        // PASS KILL-SWITCH: Final infinite loop at 0x000003C8
         // ---------------------------------------------------------------------
-        if (dut.PCE == 32'h00000378) begin
+        if (dut.PCE == 32'h000003C8) begin
             $display("=========================================================");
             $display(" ✅ ALL TESTS PASSED!");
-            $display(" 🏁 Core successfully passed all 14 test suites:");
+            $display(" 🏁 Core successfully passed all 15 test suites:");
             $display("    - Standard RV32I Base ALU, Shifts, Branches, Memory");
             $display("    - Custom Extensions: Zmmul, Xicrc, Zbb");
             $display("    - Bug 1 Audit: No shift hijacking on slli/srli");
@@ -211,7 +211,7 @@ module tb_RISCV_Core();
         // ---------------------------------------------------------------------
         // FAIL KILL-SWITCHES: Divergence to any fail trap
         // ---------------------------------------------------------------------
-        else if (dut.PCE == 32'h00000358) begin
+        else if (dut.PCE == 32'h000003C8) begin
             $display("=========================================================");
             $display(" ❌ TEST FAILED!");
             $display(" 🚨 Firmware diverted to FAIL_TRAP at PC: 0x%08h", dut.PCE);

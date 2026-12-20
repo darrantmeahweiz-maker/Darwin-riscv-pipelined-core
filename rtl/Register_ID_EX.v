@@ -10,7 +10,7 @@ module Register_ID_EX (
     input  wire        MemWriteD,
     input  wire [1:0]  JumpD,
     input  wire        BranchD,
-    input  wire [1:0]  ExecSelD,
+    input  wire [2:0]  ExecSelD,
     input  wire [3:0]  ALUControlD,
     input  wire [1:0]  MultControlD,
     input  wire [1:0]  CRCControlD,
@@ -37,7 +37,7 @@ module Register_ID_EX (
     output reg         MemWriteE,
     output reg  [1:0]  JumpE,
     output reg         BranchE,
-    output reg  [1:0]  ExecSelE,
+    output reg  [2:0]  ExecSelE,
     output reg  [3:0]  ALUControlE,
     output reg  [1:0]  MultControlE,
     output reg  [1:0]  CRCControlE,
@@ -59,15 +59,45 @@ module Register_ID_EX (
     output reg         Pop_EnableE
 );
 
+    // -------------------------------------------------------------------------
+    // Block 1: Control / Side-Effect Registers (11 FFs) — Cleared on FlushE
+    // -------------------------------------------------------------------------
     always @(posedge i_Clk or negedge rst_n) begin
         if (!rst_n) begin
-            // Asynchronous Reset: Clear all control signals and data
-            RegWriteE     <= 1'b0;
-            ResultSrcE    <= 2'b00;
-            MemWriteE     <= 1'b0;
-            JumpE         <= 2'b00;
-            BranchE       <= 1'b0;
-            ExecSelE      <= 2'b00;
+            RegWriteE   <= 1'b0;
+            ResultSrcE  <= 2'b00;
+            MemWriteE   <= 1'b0;
+            JumpE       <= 2'b00;
+            BranchE     <= 1'b0;
+            ExecSelE    <= 3'b000;
+            Pop_EnableE <= 1'b0;
+        end else if (!StallE) begin
+            if (FlushE) begin
+                RegWriteE   <= 1'b0;
+                ResultSrcE  <= 2'b00;
+                MemWriteE   <= 1'b0;
+                JumpE       <= 2'b00;
+                BranchE     <= 1'b0;
+                ExecSelE    <= 3'b000; // Disables MULT/CRC/BITMANIP/ZBC during bubbles
+                Pop_EnableE <= 1'b0;
+            end else begin
+                RegWriteE   <= RegWriteD;
+                ResultSrcE  <= ResultSrcD;
+                MemWriteE   <= MemWriteD;
+                JumpE       <= JumpD;
+                BranchE     <= BranchD;
+                ExecSelE    <= ExecSelD;
+                Pop_EnableE <= Pop_EnableD;
+            end
+        end
+    end
+
+    // -------------------------------------------------------------------------
+    // Block 2: Datapath & Sub-Control Registers (224 FFs) — Held Steady on FlushE
+    // Single (!StallE && !FlushE) enable lets DC -gate_clock insert clean ICGs.
+    // -------------------------------------------------------------------------
+    always @(posedge i_Clk or negedge rst_n) begin
+        if (!rst_n) begin
             ALUControlE   <= 4'b0000;
             MultControlE  <= 2'b00;
             CRCControlE   <= 2'b00;
@@ -84,61 +114,24 @@ module Register_ID_EX (
             ImmExtE       <= 32'h0;
             PCPlus4E      <= 32'h0;
             Predicted_PCE <= 32'h0;
-            Pop_EnableE   <= 1'b0;
-        end else if (!StallE) begin
-            if (FlushE) begin
-                // Synchronous Flush / Bubble: Zero out control path and data
-                RegWriteE     <= 1'b0;
-                ResultSrcE    <= 2'b00;
-                MemWriteE     <= 1'b0;
-                JumpE         <= 2'b00;
-                BranchE       <= 1'b0;
-                ExecSelE      <= 2'b00;
-                ALUControlE   <= 4'b0000;
-                MultControlE  <= 2'b00;
-                CRCControlE   <= 2'b00;
-                BITControlE   <= 3'b000;
-                ALUSrcBE      <= 1'b0;
-                ALUSrcAE      <= 2'b00;
-                RD1E          <= 32'h0;
-                RD2E          <= 32'h0;
-                PCE           <= 32'h0;
-                Rs1E          <= 5'b00000;
-                Rs2E          <= 5'b00000;
-                RdE           <= 5'b00000;
-                funct3E       <= 3'b000;
-                ImmExtE       <= 32'h0;
-                PCPlus4E      <= 32'h0;
-                Predicted_PCE <= 32'h0;
-                Pop_EnableE   <= 1'b0;
-            end else begin
-                // Normal Pipeline Advance
-                RegWriteE     <= RegWriteD;
-                ResultSrcE    <= ResultSrcD;
-                MemWriteE     <= MemWriteD;
-                JumpE         <= JumpD;
-                BranchE       <= BranchD;
-                ExecSelE      <= ExecSelD;
-                ALUControlE   <= ALUControlD;
-                MultControlE  <= MultControlD;
-                CRCControlE   <= CRCControlD;
-                BITControlE   <= BITControlD;
-                ALUSrcBE      <= ALUSrcBD;
-                ALUSrcAE      <= ALUSrcAD;
-                RD1E          <= RD1;
-                RD2E          <= RD2;
-                PCE           <= PCD;
-                Rs1E          <= Rs1D;
-                Rs2E          <= Rs2D;
-                RdE           <= RdD;
-                funct3E       <= funct3D;
-                ImmExtE       <= ImmExtD;
-                PCPlus4E      <= PCPlus4D;
-                Predicted_PCE <= Predicted_PCD;
-                Pop_EnableE   <= Pop_EnableD;
-            end
+        end else if (!StallE && !FlushE) begin
+            ALUControlE   <= ALUControlD;
+            MultControlE  <= MultControlD;
+            CRCControlE   <= CRCControlD;
+            BITControlE   <= BITControlD;
+            ALUSrcBE      <= ALUSrcBD;
+            ALUSrcAE      <= ALUSrcAD;
+            RD1E          <= RD1;
+            RD2E          <= RD2;
+            PCE           <= PCD;
+            Rs1E          <= Rs1D;
+            Rs2E          <= Rs2D;
+            RdE           <= RdD;
+            funct3E       <= funct3D;
+            ImmExtE       <= ImmExtD;
+            PCPlus4E      <= PCPlus4D;
+            Predicted_PCE <= Predicted_PCD;
         end
-        // When StallE == 1'b1, all output registers hold their current values
     end
 
 endmodule
