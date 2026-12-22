@@ -35,27 +35,28 @@ def make_synthetic_ecg_360() -> list[int]:
     return samples
 
 
-def load_csv_ecg_360(csv_path: str, col: int, offset: int) -> list[int]:
+def load_csv_ecg(csv_path: str, col: int, offset: int, length: int) -> list[int]:
+    if length % 2 != 0:
+        raise ValueError("--len must be even for 2-sample uint32_t packing")
     vals = []
     with open(csv_path, newline="") as f:
-        reader = csv.reader(f)
-        for row in reader:
+        for row in csv.reader(f):
             if not row:
                 continue
             try:
                 vals.append(int(round(float(row[col].strip()))))
             except (ValueError, IndexError):
                 continue
-    if len(vals) < offset + 360:
-        raise ValueError(f"Need >= {offset + 360} numeric samples in col {col}, found {len(vals)}")
-    return [max(0, min(65535, v)) for v in vals[offset : offset + 360]]
+    if len(vals) < offset + length:
+        raise ValueError(f"Need >= {offset + length} numeric samples in col {col}, found {len(vals)}")
+    return [max(0, min(65535, v)) for v in vals[offset : offset + length]]
 
 
 def fmt_array(vals: list[int], fmt: str, per_line: int = 8) -> str:
-    lines = []
-    for i in range(0, len(vals), per_line):
-        lines.append("    " + ", ".join(fmt.format(v) for v in vals[i : i + per_line]))
-    return ",\n".join(lines)
+    return ",\n".join(
+        "    " + ", ".join(fmt.format(v) for v in vals[i : i + per_line])
+        for i in range(0, len(vals), per_line)
+    )
 
 
 def main() -> None:
@@ -64,12 +65,12 @@ def main() -> None:
     ap.add_argument("--csv", default=None, help="Optional MIT-BIH CSV file (overrides synthetic placeholder)")
     ap.add_argument("--col", type=int, default=1, help="Column index for MLII sample in CSV")
     ap.add_argument("--offset", type=int, default=0, help="Starting sample offset in CSV")
+    ap.add_argument("--len", type=int, default=1080, help="Number of samples to extract from CSV (even)")
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. CRC Lookup Tables (total 1,792 bytes in .rodata / DMEM)
     lut8 = make_lut(8, 0x07)
     lut16 = make_lut(16, 0x8005)
     lut32 = make_lut(32, 0x04C11DB7)
@@ -82,16 +83,17 @@ def main() -> None:
         "#endif\n"
     )
 
-    # 2. ECG 360-sample packet header (big-endian packed uint32_t pairs)
     if args.csv:
-        ecg = load_csv_ecg_360(args.csv, args.col, args.offset)
-        src_note = f"Loaded from CSV: {args.csv} (col={args.col}, offset={args.offset})"
+        ecg = load_csv_ecg(args.csv, args.col, args.offset, args.len)
+        src_note = f"Loaded from CSV: {args.csv} (col={args.col}, offset={args.offset}, len={args.len})"
     else:
         ecg = make_synthetic_ecg_360()
-        src_note = "Synthetic MIT-BIH-scale 360 Hz placeholder (pass --csv for real PhysioNet Record 100)"
+        src_note = "Synthetic MIT-BIH-scale 360 Hz placeholder (pass --csv for real PhysioNet Record 100/119)"
 
+    num_samples = len(ecg)
+    num_words = num_samples // 2
     pkt_be = []
-    for i in range(0, 360, 2):
+    for i in range(0, num_samples, 2):
         w_le = ((ecg[i + 1] & 0xFFFF) << 16) | (ecg[i] & 0xFFFF)
         w_be = (
             ((w_le & 0xFF) << 24)
@@ -101,14 +103,13 @@ def main() -> None:
         )
         pkt_be.append(w_be)
 
-    # 13-tap Hamming LP FIR (fc=22 Hz @ 360 Hz, exact sum=128 -> >>7 scaling)
     fir_h = [1, 3, 6, 10, 15, 19, 20, 19, 15, 10, 6, 3, 1]
 
     (out_dir / "ecg_data.h").write_text(
         f"#ifndef ECG_DATA_H\n#define ECG_DATA_H\n#include <stdint.h>\n\n"
         f"/* Source: {src_note} */\n"
-        f"#define ECG_NUM_SAMPLES 360u\n"
-        f"#define ECG_NUM_WORDS   180u\n"
+        f"#define ECG_NUM_SAMPLES {num_samples}u\n"
+        f"#define ECG_NUM_WORDS   {num_words}u\n"
         f"#define ECG_FIR_TAPS    13u\n\n"
         f"static const int32_t ECG_FIR_COEFF[ECG_FIR_TAPS] = {{\n"
         f"    " + ", ".join(str(c) for c in fir_h) + "\n};\n\n"
@@ -116,7 +117,7 @@ def main() -> None:
         + fmt_array(pkt_be, "0x{:08X}u", 6)
         + "\n};\n\n#endif\n"
     )
-    print(f"[gen_headers] Generated crc_lut.h and ecg_data.h ({src_note})")
+    print(f"[gen_headers] Generated crc_lut.h and ecg_data.h ({num_samples} samples; {src_note})")
 
 
 if __name__ == "__main__":

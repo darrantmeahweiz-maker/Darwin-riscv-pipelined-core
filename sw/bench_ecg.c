@@ -22,12 +22,30 @@
 #define ECG_MAX(a, b) sw_max((a), (b))
 #endif
 
+#define ECG_FS_HZ 360u
+#define ECG_NUMER_BPM (60u * ECG_FS_HZ) /* 21600 */
+
 static int32_t  s_raw_pad[ECG_FIR_TAPS - 1 + ECG_NUM_SAMPLES]; /* 12-sample prefix */
 static int32_t  s_bp[ECG_NUM_SAMPLES];
 static int32_t  s_sq[ECG_NUM_SAMPLES];
 static int32_t  s_mwi[ECG_NUM_SAMPLES];
 static uint32_t s_tx_pkt[ECG_NUM_WORDS + 2];
-static uint32_t s_peaks[16];
+static uint32_t s_peaks[32];
+
+/* Restoring 32-bit unsigned software divider (zero libgcc dependency) */
+static inline uint32_t sw_udiv32(uint32_t num, uint32_t den) {
+    if (den == 0u) return 0u;
+    uint32_t q = 0u;
+    uint32_t rem = 0u;
+    for (int i = 31; i >= 0; --i) {
+        rem = (rem << 1) | ((num >> i) & 1u);
+        if (rem >= den) {
+            rem -= den;
+            q |= (1u << i);
+        }
+    }
+    return q;
+}
 
 __attribute__((noinline)) static uint32_t stage1_unpack(void) {
     uint32_t out_i = ECG_FIR_TAPS - 1;
@@ -40,7 +58,6 @@ __attribute__((noinline)) static uint32_t stage1_unpack(void) {
         s_raw_pad[out_i++] = s1;
         sum += (uint32_t)(s0 + s1);
     }
-    /* Edge-pad FIR prefix with s[0] to prevent startup step transient */
     int32_t first = s_raw_pad[ECG_FIR_TAPS - 1];
     for (uint32_t p = 0; p < ECG_FIR_TAPS - 1; ++p) {
         s_raw_pad[p] = first;
@@ -105,7 +122,7 @@ __attribute__((noinline)) static uint32_t stage4_mwi_peaks(uint32_t *out_npeaks,
     for (uint32_t n = 1u; n < ECG_NUM_SAMPLES - 1u; ++n) {
         if (s_mwi[n] > thresh && s_mwi[n] >= s_mwi[n - 1u] && s_mwi[n] >= s_mwi[n + 1u]) {
             if ((int32_t)n - last_peak >= 72) { /* 200 ms refractory period @ 360 Hz */
-                if (npeaks < 16u) s_peaks[npeaks] = n;
+                if (npeaks < 32u) s_peaks[npeaks] = n;
                 npeaks++;
                 last_peak = (int32_t)n;
             }
@@ -114,6 +131,20 @@ __attribute__((noinline)) static uint32_t stage4_mwi_peaks(uint32_t *out_npeaks,
     *out_npeaks = npeaks;
     *out_thresh = thresh;
     return (npeaks << 16) | (uint32_t)(thresh & 0xFFFF);
+}
+
+/* Measure exact software-division cost for rare beat-rate BPM estimation */
+__attribute__((noinline)) static uint32_t stage_bpm(uint32_t npeaks) {
+    uint32_t stored = (npeaks > 32u) ? 32u : npeaks;
+    if (stored < 2u) return 0u;
+
+    uint32_t bpm_sum = 0u;
+    uint32_t pairs = stored - 1u;
+    for (uint32_t i = 1u; i < stored; ++i) {
+        uint32_t rr = s_peaks[i] - s_peaks[i - 1u];
+        bpm_sum += sw_udiv32(ECG_NUMER_BPM, rr);
+    }
+    return sw_udiv32(bpm_sum, pairs);
 }
 
 __attribute__((noinline)) static uint32_t stage5_packet_crc(uint32_t npeaks, int32_t thresh) {
@@ -143,25 +174,27 @@ __attribute__((noinline)) static uint32_t stage5_packet_crc(uint32_t npeaks, int
 int main(void) {
     uint32_t npeaks = 0;
     int32_t  thresh = 0;
-    uint32_t r1, r2, r3, r4, r5;
+    uint32_t r1, r2, r3, r4, r5, r6;
 
     /* Per-stage profiling ROIs */
-    mmio_roi_start(1);  r1 = stage1_unpack();                    mmio_roi_end(1, r1);
-    mmio_roi_start(2);  r2 = stage2_fir();                       mmio_roi_end(2, r2);
-    mmio_roi_start(3);  r3 = stage3_deriv_sq();                  mmio_roi_end(3, r3);
-    mmio_roi_start(4);  r4 = stage4_mwi_peaks(&npeaks, &thresh); mmio_roi_end(4, r4);
-    mmio_roi_start(5);  r5 = stage5_packet_crc(npeaks, thresh);  mmio_roi_end(5, r5);
+    mmio_roi_start(1); r1 = stage1_unpack();                    mmio_roi_end(1, r1);
+    mmio_roi_start(2); r2 = stage2_fir();                       mmio_roi_end(2, r2);
+    mmio_roi_start(3); r3 = stage3_deriv_sq();                  mmio_roi_end(3, r3);
+    mmio_roi_start(4); r4 = stage4_mwi_peaks(&npeaks, &thresh); mmio_roi_end(4, r4);
+    mmio_roi_start(6); r6 = stage_bpm(npeaks);                  mmio_roi_end(6, r6);
+    mmio_roi_start(5); r5 = stage5_packet_crc(npeaks, thresh);  mmio_roi_end(5, r5);
 
-    /* End-to-end full pipeline ROI (Tag 10) */
+    /* End-to-end full pipeline ROI (Tag 10, including SW-div BPM) */
     mmio_roi_start(10);
     stage1_unpack();
     stage2_fir();
     stage3_deriv_sq();
     stage4_mwi_peaks(&npeaks, &thresh);
+    uint32_t e2e_bpm = stage_bpm(npeaks);
     uint32_t e2e_crc = stage5_packet_crc(npeaks, thresh);
+    asm volatile("" :: "r"(e2e_bpm));
     mmio_roi_end(10, e2e_crc);
 
-    /* Self-check (outside ROI): works identically on synthetic OR real MIT-BIH CSV! */
     uint32_t ref_c16 = 0u;
     for (uint32_t i = 0; i < ECG_NUM_WORDS + 2u; ++i) {
         ref_c16 = crc16_sw_bit(s_tx_pkt[i], ref_c16);
@@ -170,6 +203,7 @@ int main(void) {
     uint32_t err = 0;
     if (r5 != ref_c16 || e2e_crc != ref_c16) err |= 0x01u;
     if (npeaks == 0u)                        err |= 0x02u;
+    if (npeaks >= 2u && (r6 == 0u || e2e_bpm == 0u)) err |= 0x04u;
 
     mmio_puts(err == 0 ? "ECG_OK\n" : "ECG_FAIL\n");
     return (int)err;

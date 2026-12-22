@@ -18,3 +18,12 @@ fpga/output_files/*.sld
 # Simulator binaries
 sim/test_core
 sim/*.vcd
+
+# Phase 1 build & local venv artifacts
+build/
+sw/build/
+.venv_wfdb/
+sw/data/
+phase1_bundle*.txt
+rtl_all.txt
+tb_all.txt
