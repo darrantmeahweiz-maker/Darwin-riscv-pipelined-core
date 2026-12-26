@@ -1,0 +1,283 @@
+=== EXP. 1A: SPIKE DYNAMIC INSTRUCTION PROFILING (RV32I BASELINE) ===
+Relocated IMEM to 0x80000000: True
+
+==================================================================
+BENCHMARK: ecg_rv32i  |  status=PASS  |  TOHOST=0xcafe0001
+ELF: /home/userdarrant/riscv-pipelined-core/step4/spike_build/ecg_rv32i.elf  |  IMEM_BASE=0x80000000
+UART output:
+ECG_OK
+--- WHOLE PROGRAM (incl. crt0 + UART + ROI markers) ---
+  Total retired: 1,486,577
+    ALU-R (add/sub/logic/slt)   :    367,023 ( 24.69%)
+    ALU-I (addi/logic/slti)     :    159,547 ( 10.73%)
+    Shift (sll/srl/sra/imm)     :    656,772 ( 44.18%)
+    Upper Imm (lui/auipc)       :         76 (  0.01%)
+    Load (lb/lh/lw/lbu/lhu)     :     80,666 (  5.43%)
+    Store (sb/sh/sw)            :     16,896 (  1.14%)
+    Branch (cond)               :    200,662 ( 13.50%)
+    Jump (jal/jalr)             :      4,935 (  0.33%)
+  Top functions (nm):
+    stage2_fir                  :    866,184 ( 58.27%)
+    stage3_deriv_sq             :    267,186 ( 17.97%)
+    main                        :    210,447 ( 14.16%)
+    stage5_packet_crc           :     53,146 (  3.58%)
+    stage4_mwi_peaks            :     46,056 (  3.10%)
+    stage1_unpack               :     21,704 (  1.46%)
+    _start                      :     19,640 (  1.32%)
+    stage_bpm                   :      2,214 (  0.15%)
+--- ROI: tag_1 (ROI_VAL=0x000fd690) ---
+  Total retired: 10,856
+    ALU-R (add/sub/logic/slt)   :      3,781 ( 34.83%)
+    ALU-I (addi/logic/slti)     :      1,101 ( 10.14%)
+    Shift (sll/srl/sra/imm)     :      3,780 ( 34.82%)
+    Upper Imm (lui/auipc)       :          7 (  0.06%)
+    Load (lb/lh/lw/lbu/lhu)     :        541 (  4.98%)
+    Store (sb/sh/sw)            :      1,092 ( 10.06%)
+    Branch (cond)               :        552 (  5.08%)
+    Jump (jal/jalr)             :          2 (  0.02%)
+  Top functions (nm):
+    stage1_unpack               :     10,852 ( 99.96%)
+    main                        :          4 (  0.04%)
+--- ROI: tag_2 (ROI_VAL=0x000fd524) ---
+  Total retired: 433,095
+    ALU-R (add/sub/logic/slt)   :    108,001 ( 24.94%)
+    ALU-I (addi/logic/slti)     :     47,526 ( 10.97%)
+    Shift (sll/srl/sra/imm)     :    186,840 ( 43.14%)
+    Upper Imm (lui/auipc)       :          6 (  0.00%)
+    Load (lb/lh/lw/lbu/lhu)     :     28,080 (  6.48%)
+    Store (sb/sh/sw)            :      1,080 (  0.25%)
+    Branch (cond)               :     61,560 ( 14.21%)
+    Jump (jal/jalr)             :          2 (  0.00%)
+  Top functions (nm):
+    stage2_fir                  :    433,092 (100.00%)
+    main                        :          3 (  0.00%)
+--- ROI: tag_3 (ROI_VAL=0x0003a088) ---
+  Total retired: 133,596
+    ALU-R (add/sub/logic/slt)   :     35,223 ( 26.37%)
+    ALU-I (addi/logic/slti)     :      7,174 (  5.37%)
+    Shift (sll/srl/sra/imm)     :     65,836 ( 49.28%)
+    Upper Imm (lui/auipc)       :          3 (  0.00%)
+    Load (lb/lh/lw/lbu/lhu)     :      4,312 (  3.23%)
+    Store (sb/sh/sw)            :      1,080 (  0.81%)
+    Branch (cond)               :     19,965 ( 14.94%)
+    Jump (jal/jalr)             :          3 (  0.00%)
+  Top functions (nm):
+    stage3_deriv_sq             :    133,593 (100.00%)
+    main                        :          3 (  0.00%)
+--- ROI: tag_4 (ROI_VAL=0x000407ac) ---
+  Total retired: 23,033
+    ALU-R (add/sub/logic/slt)   :      3,276 ( 14.22%)
+    ALU-I (addi/logic/slti)     :      6,574 ( 28.54%)
+    Shift (sll/srl/sra/imm)     :      2,168 (  9.41%)
+    Upper Imm (lui/auipc)       :          6 (  0.03%)
+    Load (lb/lh/lw/lbu/lhu)     :      3,321 ( 14.42%)
+    Store (sb/sh/sw)            :      2,182 (  9.47%)
+    Branch (cond)               :      5,504 ( 23.90%)
+    Jump (jal/jalr)             :          2 (  0.01%)
+  Top functions (nm):
+    stage4_mwi_peaks            :     23,028 ( 99.98%)
+    main                        :          5 (  0.02%)
+--- ROI: tag_6 (ROI_VAL=0x0000004a) ---
+  Total retired: 1,112
+    ALU-R (add/sub/logic/slt)   :        165 ( 14.84%)
+    ALU-I (addi/logic/slti)     :        287 ( 25.81%)
+    Shift (sll/srl/sra/imm)     :        384 ( 34.53%)
+    Upper Imm (lui/auipc)       :          3 (  0.27%)
+    Load (lb/lh/lw/lbu/lhu)     :          7 (  0.63%)
+    Branch (cond)               :        264 ( 23.74%)
+    Jump (jal/jalr)             :          2 (  0.18%)
+  Top functions (nm):
+    stage_bpm                   :      1,107 ( 99.55%)
+    main                        :          5 (  0.45%)
+--- ROI: tag_5 (ROI_VAL=0x00000d46) ---
+  Total retired: 26,579
+    ALU-R (add/sub/logic/slt)   :      7,048 ( 26.52%)
+    ALU-I (addi/logic/slti)     :      5,429 ( 20.43%)
+    Shift (sll/srl/sra/imm)     :      8,674 ( 32.63%)
+    Upper Imm (lui/auipc)       :          7 (  0.03%)
+    Load (lb/lh/lw/lbu/lhu)     :      3,794 ( 14.27%)
+    Store (sb/sh/sw)            :        542 (  2.04%)
+    Branch (cond)               :      1,083 (  4.07%)
+    Jump (jal/jalr)             :          2 (  0.01%)
+  Top functions (nm):
+    stage5_packet_crc           :     26,573 ( 99.98%)
+    main                        :          6 (  0.02%)
+--- ROI: tag_10 (ROI_VAL=0x00000d46) ---
+  Total retired: 628,266
+    ALU-R (add/sub/logic/slt)   :    157,494 ( 25.07%)
+    ALU-I (addi/logic/slti)     :     68,088 ( 10.84%)
+    Shift (sll/srl/sra/imm)     :    267,682 ( 42.61%)
+    Upper Imm (lui/auipc)       :         31 (  0.00%)
+    Load (lb/lh/lw/lbu/lhu)     :     40,054 (  6.38%)
+    Store (sb/sh/sw)            :      5,976 (  0.95%)
+    Branch (cond)               :     88,928 ( 14.15%)
+    Jump (jal/jalr)             :         13 (  0.00%)
+  Top functions (nm):
+    stage2_fir                  :    433,092 ( 68.93%)
+    stage3_deriv_sq             :    133,593 ( 21.26%)
+    stage5_packet_crc           :     26,573 (  4.23%)
+    stage4_mwi_peaks            :     23,028 (  3.67%)
+    stage1_unpack               :     10,852 (  1.73%)
+    stage_bpm                   :      1,107 (  0.18%)
+    main                        :         21 (  0.00%)
+
+==================================================================
+BENCHMARK: fir_rv32i  |  status=PASS  |  TOHOST=0xcafe0001
+ELF: /home/userdarrant/riscv-pipelined-core/step4/spike_build/fir_rv32i.elf  |  IMEM_BASE=0x80000000
+UART output:
+FIR_OK
+--- WHOLE PROGRAM (incl. crt0 + UART + ROI markers) ---
+  Total retired: 445,136
+    ALU-R (add/sub/logic/slt)   :    110,702 ( 24.87%)
+    ALU-I (addi/logic/slti)     :     48,655 ( 10.93%)
+    Shift (sll/srl/sra/imm)     :    190,620 ( 42.82%)
+    Upper Imm (lui/auipc)       :         23 (  0.01%)
+    Load (lb/lh/lw/lbu/lhu)     :     28,630 (  6.43%)
+    Store (sb/sh/sw)            :      2,197 (  0.49%)
+    Branch (cond)               :     63,213 ( 14.20%)
+    Jump (jal/jalr)             :      1,096 (  0.25%)
+  Top functions (nm):
+    run_fir                     :    430,931 ( 96.81%)
+    main                        :      9,821 (  2.21%)
+    _start                      :      4,384 (  0.98%)
+--- ROI: tag_20 (ROI_VAL=0x000fd524) ---
+  Total retired: 430,934
+    ALU-R (add/sub/logic/slt)   :    108,001 ( 25.06%)
+    ALU-I (addi/logic/slti)     :     46,445 ( 10.78%)
+    Shift (sll/srl/sra/imm)     :    186,840 ( 43.36%)
+    Upper Imm (lui/auipc)       :          6 (  0.00%)
+    Load (lb/lh/lw/lbu/lhu)     :     28,080 (  6.52%)
+    Branch (cond)               :     61,560 ( 14.29%)
+    Jump (jal/jalr)             :          2 (  0.00%)
+  Top functions (nm):
+    run_fir                     :    430,931 (100.00%)
+    main                        :          3 (  0.00%)
+
+==================================================================
+BENCHMARK: unpack24_rv32i  |  status=PASS  |  TOHOST=0xcafe0001
+ELF: /home/userdarrant/riscv-pipelined-core/step4/spike_build/unpack24_rv32i.elf  |  IMEM_BASE=0x80000000
+UART output:
+UNPACK24_OK
+--- WHOLE PROGRAM (incl. crt0 + UART + ROI markers) ---
+  Total retired: 5,550
+    ALU-R (add/sub/logic/slt)   :      2,306 ( 41.55%)
+    ALU-I (addi/logic/slti)     :        803 ( 14.47%)
+    Shift (sll/srl/sra/imm)     :      1,280 ( 23.06%)
+    Upper Imm (lui/auipc)       :         23 (  0.41%)
+    Load (lb/lh/lw/lbu/lhu)     :        142 (  2.56%)
+    Store (sb/sh/sw)            :        274 (  4.94%)
+    Branch (cond)               :        463 (  8.34%)
+    Jump (jal/jalr)             :        259 (  4.67%)
+  Top functions (nm):
+    main                        :      3,222 ( 58.05%)
+    run_unpack24                :      1,800 ( 32.43%)
+    _start                      :        528 (  9.51%)
+--- ROI: tag_30 (ROI_VAL=0xffff7c00) ---
+  Total retired: 1,804
+    ALU-R (add/sub/logic/slt)   :        768 ( 42.57%)
+    ALU-I (addi/logic/slti)     :        133 (  7.37%)
+    Shift (sll/srl/sra/imm)     :        640 ( 35.48%)
+    Upper Imm (lui/auipc)       :          5 (  0.28%)
+    Load (lb/lh/lw/lbu/lhu)     :        128 (  7.10%)
+    Branch (cond)               :        128 (  7.10%)
+    Jump (jal/jalr)             :          2 (  0.11%)
+  Top functions (nm):
+    run_unpack24                :      1,800 ( 99.78%)
+    main                        :          4 (  0.22%)
+
+==================================================================
+BENCHMARK: crc_rv32i  |  status=PASS  |  TOHOST=0xcafe0001
+ELF: /home/userdarrant/riscv-pipelined-core/step4/spike_build/crc_rv32i.elf  |  IMEM_BASE=0x80000000
+UART output:
+CRC_OK
+--- WHOLE PROGRAM (incl. crt0 + UART + ROI markers) ---
+  Total retired: 75,974
+    ALU-R (add/sub/logic/slt)   :     18,817 ( 24.77%)
+    ALU-I (addi/logic/slti)     :     12,042 ( 15.85%)
+    Shift (sll/srl/sra/imm)     :     36,864 ( 48.52%)
+    Upper Imm (lui/auipc)       :         48 (  0.06%)
+    Load (lb/lh/lw/lbu/lhu)     :      1,165 (  1.53%)
+    Store (sb/sh/sw)            :        224 (  0.29%)
+    Branch (cond)               :      6,735 (  8.86%)
+    Jump (jal/jalr)             :         79 (  0.10%)
+  Top functions (nm):
+    run_t1_c16                  :     24,840 ( 32.70%)
+    run_t1_c8                   :     22,790 ( 30.00%)
+    run_t1_c32                  :     20,744 ( 27.30%)
+    run_t2_c16                  :      2,631 (  3.46%)
+    run_t2_c32                  :      2,311 (  3.04%)
+    run_t2_c8                   :      1,351 (  1.78%)
+    main                        :      1,035 (  1.36%)
+    _start                      :        272 (  0.36%)
+--- ROI: tag_101 (ROI_VAL=0x000000d6) ---
+  Total retired: 22,796
+    ALU-R (add/sub/logic/slt)   :      4,096 ( 17.97%)
+    ALU-I (addi/logic/slti)     :      6,278 ( 27.54%)
+    Shift (sll/srl/sra/imm)     :     10,240 ( 44.92%)
+    Upper Imm (lui/auipc)       :          4 (  0.02%)
+    Load (lb/lh/lw/lbu/lhu)     :         64 (  0.28%)
+    Branch (cond)               :      2,112 (  9.26%)
+    Jump (jal/jalr)             :          2 (  0.01%)
+  Top functions (nm):
+    run_t1_c8                   :     22,790 ( 99.97%)
+    main                        :          6 (  0.03%)
+--- ROI: tag_102 (ROI_VAL=0x0000d5ee) ---
+  Total retired: 24,843
+    ALU-R (add/sub/logic/slt)   :      6,144 ( 24.73%)
+    ALU-I (addi/logic/slti)     :      2,182 (  8.78%)
+    Shift (sll/srl/sra/imm)     :     14,336 ( 57.71%)
+    Upper Imm (lui/auipc)       :          3 (  0.01%)
+    Load (lb/lh/lw/lbu/lhu)     :         64 (  0.26%)
+    Branch (cond)               :      2,112 (  8.50%)
+    Jump (jal/jalr)             :          2 (  0.01%)
+  Top functions (nm):
+    run_t1_c16                  :     24,840 ( 99.99%)
+    main                        :          3 (  0.01%)
+--- ROI: tag_103 (ROI_VAL=0xd580e7cb) ---
+  Total retired: 20,748
+    ALU-R (add/sub/logic/slt)   :      6,144 ( 29.61%)
+    ALU-I (addi/logic/slti)     :      2,182 ( 10.52%)
+    Shift (sll/srl/sra/imm)     :     10,240 ( 49.35%)
+    Upper Imm (lui/auipc)       :          4 (  0.02%)
+    Load (lb/lh/lw/lbu/lhu)     :         64 (  0.31%)
+    Branch (cond)               :      2,112 ( 10.18%)
+    Jump (jal/jalr)             :          2 (  0.01%)
+  Top functions (nm):
+    run_t1_c32                  :     20,744 ( 99.98%)
+    main                        :          4 (  0.02%)
+--- ROI: tag_201 (ROI_VAL=0x000000d6) ---
+  Total retired: 1,355
+    ALU-R (add/sub/logic/slt)   :        512 ( 37.79%)
+    ALU-I (addi/logic/slti)     :        261 ( 19.26%)
+    Shift (sll/srl/sra/imm)     :        192 ( 14.17%)
+    Upper Imm (lui/auipc)       :          4 (  0.30%)
+    Load (lb/lh/lw/lbu/lhu)     :        320 ( 23.62%)
+    Branch (cond)               :         64 (  4.72%)
+    Jump (jal/jalr)             :          2 (  0.15%)
+  Top functions (nm):
+    run_t2_c8                   :      1,351 ( 99.70%)
+    main                        :          4 (  0.30%)
+--- ROI: tag_202 (ROI_VAL=0x0000d5ee) ---
+  Total retired: 2,635
+    ALU-R (add/sub/logic/slt)   :        768 ( 29.15%)
+    ALU-I (addi/logic/slti)     :        517 ( 19.62%)
+    Shift (sll/srl/sra/imm)     :        960 ( 36.43%)
+    Upper Imm (lui/auipc)       :          4 (  0.15%)
+    Load (lb/lh/lw/lbu/lhu)     :        320 ( 12.14%)
+    Branch (cond)               :         64 (  2.43%)
+    Jump (jal/jalr)             :          2 (  0.08%)
+  Top functions (nm):
+    run_t2_c16                  :      2,631 ( 99.85%)
+    main                        :          4 (  0.15%)
+--- ROI: tag_203 (ROI_VAL=0xd580e7cb) ---
+  Total retired: 2,315
+    ALU-R (add/sub/logic/slt)   :        768 ( 33.17%)
+    ALU-I (addi/logic/slti)     :        261 ( 11.27%)
+    Shift (sll/srl/sra/imm)     :        896 ( 38.70%)
+    Upper Imm (lui/auipc)       :          4 (  0.17%)
+    Load (lb/lh/lw/lbu/lhu)     :        320 ( 13.82%)
+    Branch (cond)               :         64 (  2.76%)
+    Jump (jal/jalr)             :          2 (  0.09%)
+  Top functions (nm):
+    run_t2_c32                  :      2,311 ( 99.83%)
+    main                        :          4 (  0.17%)

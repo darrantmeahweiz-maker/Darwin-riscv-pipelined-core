@@ -1,0 +1,19 @@
+=== EXP. 4: RETIREMENT-LEVEL RANDOMIZED LOCKSTEP VERIFICATION (VS SPIKE) ===
+Spike ISA verified: rv32i_zmmul_zbb_zbc (Zmmul=True, Zbb=True, Zbc=True)
+Note: Custom Xicrc (funct7=0x40) verified separately via 10,000 random vectors in tb_Xicrc_Random.v
+Note: CSR/exception/trap state is out-of-scope (not implemented in RISCV_Core).
+
+[PASS] seed=202600 code=367w retired=6,993 cyc=8,867 CPI=1.268
+[PASS] seed=202601 code=357w retired=8,264 cyc=10,968 CPI=1.327
+[PASS] seed=202602 code=348w retired=7,249 cyc=9,920 CPI=1.368
+[PASS] seed=202603 code=348w retired=8,119 cyc=10,865 CPI=1.338
+[PASS] seed=202604 code=352w retired=7,104 cyc=9,344 CPI=1.315
+[PASS] seed=202605 code=368w retired=7,262 cyc=9,316 CPI=1.283
+[PASS] seed=202606 code=357w retired=7,810 cyc=10,264 CPI=1.314
+[PASS] seed=202607 code=339w retired=8,212 cyc=11,043 CPI=1.345
+[PASS] seed=202608 code=367w retired=8,066 cyc=10,616 CPI=1.316
+[PASS] seed=202609 code=365w retired=6,886 cyc=9,367 CPI=1.360
+
+TOTAL RETIRED INSTRUCTIONS CHECKED: 75,965
+TOTAL CYCLES: 100,570 (avg CPI=1.324)
+TOTAL MISMATCHES: 0
